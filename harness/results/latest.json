@@ -1,0 +1,51 @@
+{
+  "baseline_events_sent": 0,
+  "false_positive_incidents": 0,
+  "false_positive_target": 0,
+  "generated_at": "2026-12-10T05:33:08.879194+00:00",
+  "honesty": "The results measure Sentinel against scenarios we wrote, not real-world detection accuracy.",
+  "mode": "local",
+  "reason": "Docker Compose could not access the Docker Desktop Linux engine named pipe (permission denied). The stack did not start and no scenario traffic was sent.",
+  "run_id": null,
+  "scenarios": [
+    {
+      "name": "20 failed logins, one IP",
+      "status": "not_run"
+    },
+    {
+      "name": "credential stuffing, 8 identifiers",
+      "status": "not_run"
+    },
+    {
+      "name": "account takeover and password change",
+      "status": "not_run"
+    },
+    {
+      "name": "takeover, role change, user export",
+      "status": "not_run"
+    },
+    {
+      "name": "order enumeration",
+      "status": "not_run"
+    },
+    {
+      "name": "client total below server total",
+      "status": "not_run"
+    },
+    {
+      "name": "seller attempts another seller delivery",
+      "status": "not_run"
+    },
+    {
+      "name": "single admin user export",
+      "status": "not_run"
+    },
+    {
+      "name": "COD after anomalous login",
+      "status": "not_run"
+    }
+  ],
+  "scenarios_detected": 0,
+  "scenarios_total": 9,
+  "status": "not_run"
+}

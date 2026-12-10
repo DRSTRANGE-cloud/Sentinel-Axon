@@ -1,12 +1,9 @@
-import os
 import json
 
 from groq import Groq
+from app.core.config import get_settings
 
-
-client = Groq(
-    api_key=os.getenv("GROQ_API_KEY")
-)
+settings = get_settings()
 
 
 SYSTEM_PROMPT = """
@@ -43,6 +40,10 @@ Do not include ```json.
 
 def analyze_events(events: list[dict]) -> dict:
 
+    if not settings.groq_api_key:
+        raise RuntimeError("GROQ_API_KEY is not configured")
+    client = Groq(api_key=settings.groq_api_key)
+
     events_text = json.dumps(
         events,
         indent=2,
@@ -50,7 +51,7 @@ def analyze_events(events: list[dict]) -> dict:
     )
 
     response = client.chat.completions.create(
-        model="openai/gpt-oss-20b",
+        model=settings.groq_model,
         messages=[
             {
                 "role": "system",

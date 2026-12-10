@@ -1,0 +1,111 @@
+services:
+  mongo:
+    image: mongo:4.4.29
+    command: ["mongod", "--bind_ip_all"]
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongo", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: sentinel
+      POSTGRES_USER: sentinel
+      POSTGRES_PASSWORD: sentinel-harness-only
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sentinel -d sentinel"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  sentinel-backend:
+    build:
+      context: ../Backend
+      dockerfile: ../harness/sentinel.Dockerfile
+    environment:
+      DATABASE_URL: postgresql+psycopg2://sentinel:sentinel-harness-only@postgres:5432/sentinel
+      ADMIN_API_TOKEN: harness-admin-token
+      ANALYST_API_TOKEN: harness-analyst-token
+      CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      INCIDENT_MIN_SCORE: "40"
+      COD_HIGH_VALUE_THRESHOLD: "5000"
+      SENTINEL_ID_SECRET: harness-identity-secret-only
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/v1/health', timeout=2).read()"
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  hh-backend:
+    build:
+      context: ${HANDMADE_HAVEN_PATH:?Set HANDMADE_HAVEN_PATH to the Handmade Haven checkout}
+      dockerfile: ${HARNESS_HH_DOCKERFILE:?run.sh supplies the harness-owned Dockerfile path}
+    environment:
+      NODE_ENV: development
+      PORT: "5000"
+      JWT_SECRET: harness-jwt-secret-only
+      MONGO_URI: mongodb://mongo:27017/handmade_haven
+      TRUST_PROXY_HOPS: "1"
+      LOGIN_RATE_LIMIT_MAX: "100000"
+      SENTINEL_ENABLED: ${SENTINEL_ENABLED:-false}
+      SENTINEL_API_URL: http://sentinel-backend:8000
+      SENTINEL_APP_ID: ${SENTINEL_APP_ID:-}
+      SENTINEL_API_KEY: ${SENTINEL_API_KEY:-}
+      SENTINEL_ID_SECRET: harness-identity-secret-only
+    depends_on:
+      mongo:
+        condition: service_healthy
+      sentinel-backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:5000:5000"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:5000/').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+  scenario-runner:
+    build:
+      context: .
+      dockerfile: runner.Dockerfile
+    environment:
+      HH_BASE_URL: http://hh-backend:5000
+      SENTINEL_URL: http://sentinel-backend:8000
+      SENTINEL_ADMIN_TOKEN: harness-admin-token
+      SENTINEL_ANALYST_TOKEN: harness-analyst-token
+      SENTINEL_APP_ID: ${SENTINEL_APP_ID:-}
+      SENTINEL_API_KEY: ${SENTINEL_API_KEY:-}
+      SENTINEL_ENABLED: ${SENTINEL_ENABLED:-false}
+      MONGO_URI: mongodb://mongo:27017/handmade_haven
+      RESULTS_DIR: /app/results
+    volumes:
+      - ./results:/app/results
+    depends_on:
+      hh-backend:
+        condition: service_healthy
+      sentinel-backend:
+        condition: service_healthy
+
+volumes:
+  mongo-data:
+  postgres-data:

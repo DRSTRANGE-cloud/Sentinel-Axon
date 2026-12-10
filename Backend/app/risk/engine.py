@@ -1,0 +1,192 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+from typing import Any, Iterable
+
+from app.risk.rules import ORDER_TOTAL_TOLERANCE, S8_LARGE_EXPORT_COUNT, S8_LARGE_EXPORT_POINTS, SINGLE_RULES, W1_ESCALATION_COUNT, W1_ESCALATION_POINTS, W9_OWNERSHIP_POINTS, WINDOW_RULES
+
+
+@dataclass(frozen=True)
+class FiredRule:
+    rule_id: str
+    points: int
+    event_ids: tuple[str, ...] = ()
+    subject_key: str | None = None
+
+
+def _get(event: Any, key: str, default: Any = None) -> Any:
+    if isinstance(event, dict):
+        return event.get(key, default)
+    return getattr(event, key, default)
+
+
+def _metadata(event: Any) -> dict[str, Any]:
+    value = _get(event, "event_metadata", _get(event, "metadata", {}))
+    return value if isinstance(value, dict) else {}
+
+
+def _time(event: Any) -> datetime:
+    value = _get(event, "created_at")
+    if not isinstance(value, datetime):
+        return datetime.min.replace(tzinfo=timezone.utc)
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _within(event: Any, current: Any, minutes: int) -> bool:
+    delta = _time(current) - _time(event)
+    return timedelta(0) <= delta <= timedelta(minutes=minutes)
+
+
+def _failed(events: Iterable[Any]) -> list[Any]:
+    return [event for event in events if _get(event, "event_type") == "LOGIN_FAILED"]
+
+
+def _anomalous_success(events: list[Any], login: Any) -> bool:
+    if _get(login, "event_type") != "LOGIN_SUCCESS":
+        return False
+    prior = [event for event in events if _time(event) < _time(login) and _within(event, login, WINDOW_RULES["W3"].window_minutes)]
+    user, ip = _get(login, "user_identifier"), _get(login, "ip_address")
+    failures = _failed(prior)
+    threshold = WINDOW_RULES["W3"].threshold
+    fired_w3 = (user is not None and sum(_get(e, "user_identifier") == user for e in failures) >= threshold) or (
+        ip is not None and sum(_get(e, "ip_address") == ip for e in failures) >= threshold
+    )
+    user_history = [event for event in prior if user is not None and _get(event, "user_identifier") == user]
+    fired_w4 = bool(user_history and ip is not None and all(_get(event, "ip_address") != ip for event in user_history))
+    return fired_w3 or fired_w4
+
+
+def evaluate_event(event: Any, history: Iterable[Any] = ()) -> list[FiredRule]:
+    """Evaluate implemented contract rules for this event. No database or I/O."""
+    previous = list(history)
+    # Include the triggering event for threshold rules, but never count its ID twice.
+    event_id = _get(event, "id")
+    events = [e for e in previous if not event_id or _get(e, "id") != event_id] + [event]
+    kind = _get(event, "event_type")
+    user, ip = _get(event, "user_identifier"), _get(event, "ip_address")
+    metadata = _metadata(event)
+    fired: dict[str, int] = {}
+    rule_subjects: dict[str, str | None] = {}
+
+    if kind == "LOGIN_FAILED":
+        fired["S1"] = SINGLE_RULES["S1"].points
+    if kind == "AUTHZ_DENIED":
+        fired["S4" if metadata.get("guard") == "ownership" else "S3"] = SINGLE_RULES["S4" if metadata.get("guard") == "ownership" else "S3"].points
+    if kind == "PROFILE_UPDATE" and set(metadata.get("changed_fields") or ()) & {"email", "password"}:
+        fired["S5"] = SINGLE_RULES["S5"].points
+    if kind == "ROLE_CHANGE":
+        fired["S6"] = SINGLE_RULES["S6"].points
+    if kind == "ADMIN_ACTION":
+        fired["S7"] = SINGLE_RULES["S7"].points
+    if kind == "DATA_EXPORT":
+        fired["S8"] = S8_LARGE_EXPORT_POINTS if _int(metadata.get("record_count")) >= S8_LARGE_EXPORT_COUNT else SINGLE_RULES["S8"].points
+    if kind == "ORDER_PLACED":
+        client_total, server_total = metadata.get("items_total_client"), metadata.get("items_total_server")
+        if client_total is not None and server_total is not None and abs(_decimal(client_total) - _decimal(server_total)) > Decimal(str(ORDER_TOTAL_TOLERANCE)):
+            fired["S9"] = SINGLE_RULES["S9"].points
+
+    w1 = WINDOW_RULES["W1"]
+    recent5 = [e for e in events if kind == "LOGIN_FAILED" and _get(e, "event_type") == "LOGIN_FAILED" and _within(e, event, w1.window_minutes)]
+    if kind == "LOGIN_FAILED" and (
+        (ip is not None and sum(_get(e, "ip_address") == ip for e in recent5) >= w1.threshold)
+        or (user is not None and sum(_get(e, "user_identifier") == user for e in recent5) >= w1.threshold)
+    ):
+        matching_count = max(
+            sum(_get(e, "ip_address") == ip for e in recent5) if ip is not None else 0,
+            sum(_get(e, "user_identifier") == user for e in recent5) if user is not None else 0,
+        )
+        fired["W1"] = W1_ESCALATION_POINTS if matching_count >= W1_ESCALATION_COUNT else w1.points
+        user_count = sum(_get(e, "user_identifier") == user for e in recent5) if user is not None else 0
+        rule_subjects["W1"] = user if user_count >= w1.threshold else (str(ip) if ip is not None else user)
+
+    w2 = WINDOW_RULES["W2"]
+    recent10 = [e for e in events if kind == "LOGIN_FAILED" and _get(e, "event_type") == "LOGIN_FAILED" and _within(e, event, w2.window_minutes)]
+    if kind == "LOGIN_FAILED" and ip is not None:
+        distinct = {_get(e, "user_identifier") for e in recent10 if _get(e, "ip_address") == ip and _get(e, "user_identifier")}
+        if len(distinct) >= w2.threshold:
+            fired["W2"] = w2.points
+            rule_subjects["W2"] = str(ip)
+
+    if kind == "LOGIN_SUCCESS":
+        w3 = WINDOW_RULES["W3"]
+        failures = _failed([e for e in previous if _within(e, event, w3.window_minutes)])
+        if (user is not None and sum(_get(e, "user_identifier") == user for e in failures) >= w3.threshold) or (
+            ip is not None and sum(_get(e, "ip_address") == ip for e in failures) >= w3.threshold
+        ):
+            fired["W3"] = WINDOW_RULES["W3"].points
+            user_count = sum(_get(e, "user_identifier") == user for e in failures) if user is not None else 0
+            rule_subjects["W3"] = user if user_count >= w3.threshold else (str(ip) if ip is not None else user)
+        user_history = [e for e in previous if user is not None and _get(e, "user_identifier") == user]
+        if user_history and ip is not None and all(_get(e, "ip_address") != ip for e in user_history):
+            fired["W4"] = WINDOW_RULES["W4"].points
+            rule_subjects["W4"] = user
+
+    anomalies = [e for e in previous if kind in {"PROFILE_UPDATE", "ROLE_CHANGE", "DATA_EXPORT"} and _anomalous_success(previous, e)]
+    anomalous_recent = [e for e in anomalies if user is not None and _get(e, "user_identifier") == user]
+    if kind == "PROFILE_UPDATE" and fired.get("S5") and any(_within(e, event, WINDOW_RULES["W5"].window_minutes) for e in anomalous_recent):
+        fired["W5"] = WINDOW_RULES["W5"].points
+        rule_subjects["W5"] = user
+    if kind == "ROLE_CHANGE" and any(_within(e, event, WINDOW_RULES["W6"].window_minutes) for e in anomalous_recent):
+        fired["W6"] = WINDOW_RULES["W6"].points
+        rule_subjects["W6"] = user
+    if kind == "DATA_EXPORT":
+        prior_w6 = any(_get(e, "event_type") == "ROLE_CHANGE" and _get(e, "user_identifier") == user and _within(e, event, WINDOW_RULES["W7"].window_minutes) and _has_anomalous_prior(previous, e) for e in previous)
+        if any(_within(e, event, WINDOW_RULES["W7"].window_minutes) for e in anomalous_recent) or prior_w6:
+            fired["W7"] = WINDOW_RULES["W7"].points
+            rule_subjects["W7"] = user
+
+    if kind == "AUTHZ_DENIED":
+        w9 = WINDOW_RULES["W9"]
+        denials = [e for e in events if _get(e, "event_type") == "AUTHZ_DENIED" and _within(e, event, w9.window_minutes)]
+        user_denials = user is not None and sum(_get(e, "user_identifier") == user for e in denials) >= w9.threshold
+        ip_denials = ip is not None and sum(_get(e, "ip_address") == ip for e in denials) >= w9.threshold
+        if user_denials or ip_denials:
+            ownership_orders = { _metadata(e).get("order_id") for e in denials if _metadata(e).get("guard") == "ownership" and _metadata(e).get("order_id") }
+            fired["W9"] = W9_OWNERSHIP_POINTS if len(ownership_orders) >= w9.threshold else w9.points
+            rule_subjects["W9"] = user if user_denials and user is not None else (str(ip) if ip is not None else user)
+
+    contributors: dict[str, list[Any]] = {rule_id: [event] for rule_id in fired if rule_id.startswith("S")}
+    if "W1" in fired:
+        contributors["W1"] = [e for e in recent5 if (ip is not None and _get(e, "ip_address") == ip) or (user is not None and _get(e, "user_identifier") == user)]
+    if "W2" in fired:
+        contributors["W2"] = [e for e in recent10 if _get(e, "ip_address") == ip]
+    if "W3" in fired:
+        contributors["W3"] = [*failures, event]
+    if "W4" in fired:
+        contributors["W4"] = [*user_history, event]
+    if "W5" in fired:
+        contributors["W5"] = [*anomalous_recent, event]
+    if "W6" in fired:
+        contributors["W6"] = [*anomalous_recent, event]
+    if "W7" in fired:
+        contributors["W7"] = [*anomalous_recent, event]
+    if "W9" in fired:
+        contributors["W9"] = denials
+    result = []
+    for rule_id, points in fired.items():
+        ids = tuple(sorted({str(_get(item, "id")) for item in contributors.get(rule_id, [event]) if _get(item, "id") is not None}))
+        result.append(FiredRule(rule_id, points, ids, rule_subjects.get(rule_id)))
+    return result
+
+
+def _has_anomalous_prior(events: list[Any], event: Any) -> bool:
+    user = _get(event, "user_identifier")
+    return any(_get(e, "user_identifier") == user and _within(e, event, WINDOW_RULES["W7"].window_minutes) and _anomalous_success(events, e) for e in events)
+
+
+def _int(value: Any) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _decimal(value: Any) -> Decimal:
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        return Decimal(0)

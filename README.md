@@ -123,80 +123,66 @@ flowchart TD
 
 | Layer | Technologies |
 |---|---|
-| **Frontend** | Next.js · TypeScript · Tailwind CSS · shadcn/ui · Recharts · Framer Motion |
-| **Backend** | Python · FastAPI · SQLAlchemy |
-| **Database** | PostgreSQL (Neon) |
-| **AI** | Groq-hosted LLM, multi-agent orchestration |
-| **Deployment** | Vercel (frontend) · Render (backend) · Neon (database) |
-
----
+| Frontend | Next.js 16, React 19, TypeScript, Tailwind CSS v4 |
+| Backend | Python, FastAPI, Pydantic Settings, SQLAlchemy, Alembic |
+| Database | PostgreSQL on Neon |
+| AI SDK | Groq Python SDK (agent analysis endpoint) |
+| Tests | pytest and httpx |
 
 ## 🚀 Getting Started
 
-### Prerequisites
-Python 3.x · Node.js + npm · A PostgreSQL database (Neon recommended) · A Groq API key
+### Backend
 
-### 1 — Clone
-
-```bash
-git clone https://github.com/DRSTRANGE-cloud/Sentinel-Axon.git
-cd Sentinel-Axon
-```
-
-### 2 — Backend
-
-```bash
+```powershell
 cd Backend
 python -m venv venv
 .\venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
+Copy-Item .env.example .env
+# Set DATABASE_URL to a disposable database before migration work.
+python -m alembic upgrade head
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-Backend runs at `http://127.0.0.1:8000` — interactive API docs at `/docs`.
+For an existing schema, inspect it read-only and follow `Backend/docs/migrations.md` to stamp the baseline before upgrading. Do not stamp or migrate production from this procedure.
 
-### 3 — Frontend
+Set `ADMIN_API_TOKEN` and `ANALYST_API_TOKEN` to independent secrets. The application ingestion key is sent as `Authorization: Bearer <key>`; admin actions use `X-Admin-Token`.
 
-```bash
+### Frontend
+
+```powershell
 cd Frontend
 npm install
 npm run dev
 ```
 
-Frontend runs at `http://localhost:3000`.
-
-### 4 — Environment Variables
-
-```env
-# Backend
-DATABASE_URL=<postgresql-connection-string>
-GROQ_API_KEY=<groq-api-key>
-
-# Frontend
-NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000
-```
-
----
+Set `NEXT_PUBLIC_API_BASE_URL` to the backend origin when it differs from `http://127.0.0.1:8000`.
 
 ## 🔌 API Reference
 
-All endpoints are versioned under `/v1`.
+All API endpoints use the `/v1` prefix. `GET /v1/health` is public. Event ingestion requires an application key; reads and reports require the analyst bearer token; workspace/application administration and manual incident creation require the admin token.
 
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET` | `/v1/health` | Backend health check |
-| `GET` | `/v1/events` | Retrieve ingested security telemetry |
-| `GET` | `/v1/incidents` | List all persisted incidents |
-| `GET` | `/v1/incidents/{id}` | Retrieve a single incident with full investigation context |
-| `POST` | `/v1/incidents/{id}/report` | Generate a structured incident report from existing data |
+| Method | Endpoint | Access | Purpose |
+|---|---|---|---|
+| GET | `/v1/health` | Public | Health status |
+| POST | `/v1/events` | Ingestion bearer | Store and score an event; returns 201 |
+| GET | `/v1/events` | Analyst bearer | Filtered, paginated event records |
+| GET | `/v1/auth/check` | Analyst bearer | Validate analyst access |
+| POST | `/v1/workspaces` | Admin token | Create a workspace |
+| GET | `/v1/workspaces` | Analyst bearer | List workspaces, including synthetic flag |
+| POST | `/v1/workspaces/{id}/applications` | Admin token | Create application and return its key once |
+| POST | `/v1/applications` | Admin token | Legacy application onboarding route |
+| GET | `/v1/applications` and `/{id}` | Analyst bearer | Read applications without key material |
+| POST | `/v1/applications/{id}/rotate-key` | Admin token | Rotate and return the new key once |
+| POST | `/v1/applications/{id}/revoke-key` | Admin token | Revoke an application key |
+| POST | `/v1/incidents` | Admin token | Create a manual incident |
+| GET | `/v1/incidents` and `/{id}` | Analyst bearer | List incidents or read an incident with linked events |
+| PATCH | `/v1/incidents/{id}` | Analyst bearer | Update incident status |
+| POST | `/v1/incidents/{id}/report` | Analyst bearer | Generate a PDF report |
+| GET | `/v1/stats/overview` | Analyst bearer | Real event and incident aggregates |
+| POST | `/v1/agent/analyze?application_id={id}` | Analyst bearer | Analyze recent application events with Groq |
 
-**Health check response:**
-
-```json
-{ "status": "ok", "service": "sentinel-axon-backend" }
-```
-
----
+Risk scoring rules currently exclude S2, W8, and W10 pending the later rules pass.
 
 ## 🎯 Design Principles
 

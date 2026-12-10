@@ -1,43 +1,15 @@
 import type { Metadata } from "next";
-import { Public_Sans, JetBrains_Mono } from "next/font/google";
+import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
 import "./globals.css";
-import Navbar from "@/components/Navbar";
-import ScanlineOverlay from "@/components/ScanlineOverlay";
 
-const publicSans = Public_Sans({
-  variable: "--font-public-sans",
-  subsets: ["latin"],
-  weight: ["400", "600", "700"],
-});
-
-const jetBrainsMono = JetBrains_Mono({
-  variable: "--font-jetbrains-mono",
-  subsets: ["latin"],
-  weight: ["400", "700"],
-});
+const plexSans = IBM_Plex_Sans({ variable: "--font-plex-sans", subsets: ["latin"], weight: ["400", "500", "600", "700"] });
+const plexMono = IBM_Plex_Mono({ variable: "--font-plex-mono", subsets: ["latin"], weight: ["400", "500", "600", "700"] });
 
 export const metadata: Metadata = {
-  title: "SENTINEL-AXON // Tactical Cyber Command",
-  description: "High-Density Tactical Cybersecurity Command & Autonomous Agent Suite",
+  title: { default: "Sentinel Axon", template: "%s | Sentinel Axon" },
+  description: "Security event monitoring and incident analysis.",
 };
 
-export default function RootLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  return (
-    <html
-      lang="en"
-      className={`${publicSans.variable} ${jetBrainsMono.variable} dark h-full antialiased`}
-    >
-      <body className="min-h-screen bg-[#0a0c10] text-[#e2e2e8] flex flex-col font-sans relative overflow-x-hidden">
-        <ScanlineOverlay />
-        <Navbar />
-        <main className="flex-1 w-full max-w-[1440px] mx-auto p-3 md:p-4 flex flex-col">
-          {children}
-        </main>
-      </body>
-    </html>
-  );
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  return <html lang="en" className={`${plexSans.variable} ${plexMono.variable}`}><body>{children}</body></html>;
 }

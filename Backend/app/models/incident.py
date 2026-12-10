@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Integer, Text, DateTime
+from sqlalchemy import Column, String, Integer, Text, DateTime, ForeignKey
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.sql import func
 import uuid
@@ -17,6 +17,7 @@ class Incident(Base):
 
     application_id = Column(
         UUID(as_uuid=True),
+        ForeignKey("applications.id", ondelete="CASCADE"),
         nullable=False
     )
 
@@ -72,6 +73,10 @@ class Incident(Base):
         DateTime(timezone=True),
         nullable=True
     )
+
+    risk_breakdown = Column(JSONB, nullable=False, server_default="[]")
+    subject = Column(Text, nullable=True)
+    last_event_at = Column(DateTime, nullable=True)
 
     @property
     def description(self):

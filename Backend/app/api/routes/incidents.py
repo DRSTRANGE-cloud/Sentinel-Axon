@@ -1,128 +1,48 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Response
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, HTTPException, Response
 
-from app.db.database import get_db
+from app.core.deps import Admin, Analyst, DbSession
 from app.models.incident import Incident
-from app.models.application import Application
-from app.schemas.incident import (
-    IncidentCreate,
-    IncidentResponse,
-    IncidentListResponse,
-)
+from app.repositories.incident_repository import get_incident as query_incident, linked_events, list_incidents
+from app.schemas.incident import IncidentCreate, IncidentDetail, IncidentListResponse, IncidentResponse, IncidentStatusUpdate
 from app.services.incident_report import build_incident_report_pdf
+from app.services.incidents import create_manual_incident, update_incident_status
 
-router = APIRouter(
-    prefix="/v1/incidents",
-    tags=["Incidents"]
-)
+router = APIRouter(prefix="/v1/incidents", tags=["Incidents"])
 
 
-@router.post("", response_model=IncidentResponse)
-def create_incident(
-    incident_data: IncidentCreate,
-    db: Session = Depends(get_db)
-):
-    application = (
-        db.query(Application)
-        .filter(Application.id == incident_data.application_id)
-        .first()
-    )
-
-    if not application:
-        raise HTTPException(
-            status_code=404,
-            detail="Application not found"
-        )
-
-    incident = Incident(
-        application_id=incident_data.application_id,
-        title=incident_data.title,
-        attack_type=incident_data.attack_type,
-        severity=incident_data.severity,
-        risk_score=incident_data.risk_score,
-        status=incident_data.status,
-        attack_chain=incident_data.incident_metadata.get("attack_chain"),
-        evidence={
-            **incident_data.incident_metadata,
-            **(
-                {"recommendation": incident_data.recommendation}
-                if incident_data.recommendation
-                else {}
-            ),
-        },
-        ai_summary=incident_data.description,
-    )
-
-    db.add(incident)
-    db.commit()
-    db.refresh(incident)
-
-    return incident
+@router.post("", response_model=IncidentResponse, status_code=201)
+def create_incident(incident_data: IncidentCreate, db: DbSession, _admin: Admin):
+    return create_manual_incident(db, incident_data)
 
 
 @router.get("", response_model=IncidentListResponse)
-def get_incidents(
-    db: Session = Depends(get_db)
-):
-    incidents = (
-        db.query(Incident)
-        .order_by(Incident.created_at.desc())
-        .all()
-    )
-
-    return {
-        "incidents": incidents,
-        "total": len(incidents)
-    }
+def get_incidents(db: DbSession, _analyst: Analyst, workspace_id: UUID | None = None, application_id: UUID | None = None, status: str | None = None, severity: str | None = None):
+    rows = list_incidents(db, workspace_id, application_id, status, severity)
+    return {"incidents": rows, "total": len(rows)}
 
 
-@router.get("/{incident_id}")
-def get_incident(
-    incident_id: UUID,
-    db: Session = Depends(get_db)
-):
-    incident = (
-        db.query(Incident)
-        .filter(Incident.id == incident_id)
-        .first()
-    )
-
+@router.get("/{incident_id}", response_model=IncidentDetail)
+def get_incident(incident_id: UUID, db: DbSession, _analyst: Analyst):
+    incident = query_incident(db, incident_id)
     if not incident:
-        raise HTTPException(
-            status_code=404,
-            detail="Incident not found"
-        )
+        raise HTTPException(status_code=404, detail="Incident not found")
+    events = linked_events(db, incident.id)
+    return {**IncidentResponse.model_validate(incident).model_dump(), "linked_events": events}
 
-    return incident
+
+@router.patch("/{incident_id}", response_model=IncidentResponse)
+def patch_incident_status(incident_id: UUID, payload: IncidentStatusUpdate, db: DbSession, _analyst: Analyst):
+    incident = query_incident(db, incident_id)
+    if not incident:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    return update_incident_status(db, incident, payload.status)
 
 
 @router.post("/{incident_id}/report")
-def generate_incident_report(
-    incident_id: UUID,
-    db: Session = Depends(get_db)
-):
-    incident = (
-        db.query(Incident)
-        .filter(Incident.id == incident_id)
-        .first()
-    )
-
+def generate_incident_report(incident_id: UUID, db: DbSession, _analyst: Analyst):
+    incident = query_incident(db, incident_id)
     if not incident:
-        raise HTTPException(
-            status_code=404,
-            detail="Incident not found"
-        )
-
-    pdf_bytes = build_incident_report_pdf(db, incident)
-
-    return Response(
-        content=pdf_bytes,
-        media_type="application/pdf",
-        headers={
-            "Content-Disposition": (
-                f'attachment; filename="sentinel-incident-{incident.id}.pdf"'
-            )
-        },
-    )
+        raise HTTPException(status_code=404, detail="Incident not found")
+    return Response(content=build_incident_report_pdf(db, incident), media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="sentinel-incident-{incident.id}.pdf"'})

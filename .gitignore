@@ -16,3 +16,9 @@ venv/
 # OS
 .DS_Store
 Thumbs.db
+.neon
+node_modules/
+
+# Neon CLI pulls branch credentials into this file
+.env.local
+.env.*.local

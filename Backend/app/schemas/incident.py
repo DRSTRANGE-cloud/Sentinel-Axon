@@ -1,7 +1,9 @@
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
+
+from app.schemas.event import EventResponse
 
 
 class IncidentCreate(BaseModel):
@@ -30,6 +32,9 @@ class IncidentResponse(BaseModel):
     attack_chain: list[Any] | Dict[str, Any] | None = None
     evidence: Dict[str, Any] | list[Any] | None = None
     ai_summary: Optional[str] = None
+    risk_breakdown: list[Dict[str, Any]] = Field(default_factory=list)
+    subject: str | None = None
+    last_event_at: Any | None = None
 
     class Config:
         from_attributes = True
@@ -38,3 +43,11 @@ class IncidentResponse(BaseModel):
 class IncidentListResponse(BaseModel):
     incidents: list[IncidentResponse]
     total: int
+
+
+class IncidentDetail(IncidentResponse):
+    linked_events: list[EventResponse] = Field(default_factory=list)
+
+
+class IncidentStatusUpdate(BaseModel):
+    status: Literal["open", "investigating", "resolved", "false_positive"]

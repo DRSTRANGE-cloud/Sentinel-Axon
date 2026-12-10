@@ -2,10 +2,11 @@ from datetime import datetime
 from typing import Dict, Any, Optional, List
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 
 class EventCreate(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
     application_id: UUID
     event_type: str = Field(..., max_length=50)
     user_identifier: Optional[str] = Field(None, max_length=100)
@@ -13,7 +14,7 @@ class EventCreate(BaseModel):
     user_agent: Optional[str] = None
     device_name: Optional[str] = Field(None, max_length=100)
     location: Optional[str] = Field(None, max_length=100)
-    event_metadata: Dict[str, Any] = Field(default_factory=dict)
+    event_metadata: Dict[str, Any] = Field(default_factory=dict, validation_alias=AliasChoices("metadata", "event_metadata"), serialization_alias="metadata")
 
 
 class EventResponse(BaseModel):
