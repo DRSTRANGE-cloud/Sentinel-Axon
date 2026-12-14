@@ -144,10 +144,6 @@ python -m alembic upgrade head
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-For an existing schema, inspect it read-only and follow `Backend/docs/migrations.md` to stamp the baseline before upgrading. Do not stamp or migrate production from this procedure.
-
-Set `ADMIN_API_TOKEN` and `ANALYST_API_TOKEN` to independent secrets. The application ingestion key is sent as `Authorization: Bearer <key>`; admin actions use `X-Admin-Token`.
-
 ### Frontend
 
 ```powershell
