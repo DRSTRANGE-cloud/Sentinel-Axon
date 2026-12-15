@@ -1,3 +1,8 @@
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 from app.db.database import SessionLocal
 from app.models.user import User
 from app.services.onboarding import create_application, create_workspace

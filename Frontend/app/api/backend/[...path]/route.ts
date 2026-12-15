@@ -36,7 +36,7 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
     upstream = await fetch(target, { method, headers, body: method === "GET" ? undefined : await request.arrayBuffer(), cache: "no-store", signal: AbortSignal.timeout(15000) });
   } catch {
     console.warn(`${method} /${path} 502`);
-    return NextResponse.json({ detail: "Sentinel backend request failed." }, { status: 502 });
+    return NextResponse.json({ error: "cannot_reach_backend" }, { status: 502 });
   }
   console.info(`${method} /${path} ${upstream.status}`);
   if (!upstream.ok) {

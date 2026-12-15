@@ -16,7 +16,7 @@ export default function OverviewPage() {
   const load = useCallback(() => { apiJson<Overview>("/v1/stats/overview").then((result) => { setData(result); setError(""); }).catch((e) => setError(e.message || "Unable to load overview.")).finally(() => setLoading(false)); }, []);
   useEffect(() => { load(); }, [load]);
   if (loading) return <Skeleton rows={8} />;
-  if (error) return <ErrorState title="Overview unavailable" message={error} onRetry={load} />;
+  if (error) return <ErrorState title="Overview failed to load" message={error} onRetry={load} />;
   if (!data || (data.events_total === 0 && data.open_incidents === 0)) return <EmptyState title="No activity in this workspace" description="Events and incidents will appear here when the backend receives data." />;
   const hours = data.events_per_hour ?? []; const max = Math.max(1, ...hours.map((item) => item.count));
   const points = hours.map((item, index) => `${index * 12},${70 - item.count / max * 60}`).join(" ");

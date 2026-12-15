@@ -12,7 +12,23 @@ async function request(path: string, init: RequestInit = {}): Promise<Response> 
   try {
     const response = await fetch(apiUrl(path), { cache: "no-store", ...init, signal });
     if (!response.ok) {
-      const cause = response.status === 401 ? "access key rejected" : response.status === 503 ? "not configured" : response.status >= 500 ? "backend error" : "request failed";
+      let code: unknown;
+      try {
+        const body = await response.clone().json();
+        code = body && typeof body === "object" ? (body as { error?: unknown }).error : undefined;
+      } catch {
+        code = undefined;
+      }
+      const cause =
+        response.status === 401 || code === "access_key_rejected"
+          ? "access key rejected"
+          : response.status === 503 || code === "not_configured"
+            ? "not configured"
+            : code === "cannot_reach_backend" || response.status === 504 || (response.status === 502 && code !== "backend_error")
+              ? "cannot reach the backend"
+              : response.status >= 500 || code === "backend_error"
+                ? "backend error"
+                : "request failed";
       throw new Error(`${method} /${normalizedPath}: ${cause} (HTTP ${response.status}).`);
     }
     return response;
