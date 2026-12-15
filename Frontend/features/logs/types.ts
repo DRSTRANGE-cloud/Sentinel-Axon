@@ -7,6 +7,7 @@ export interface LogRecord {
   source: string;
   application: string;
   event: string;
+  eventType: string;
   message: string;
   raw: Record<string, unknown>;
   relatedForensicsId?: string;

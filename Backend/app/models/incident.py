@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Integer, Text, DateTime, ForeignKey
+from sqlalchemy import CheckConstraint, Column, String, Integer, Text, DateTime, ForeignKey
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.sql import func
 import uuid
@@ -8,6 +8,7 @@ from app.db.database import Base
 
 class Incident(Base):
     __tablename__ = "incidents"
+    __table_args__ = (CheckConstraint("resolution_reason IS NULL OR resolution_reason IN ('analyst','auto_quiet_period')", name="ck_incidents_resolution_reason"),)
 
     id = Column(
         UUID(as_uuid=True),
@@ -73,6 +74,7 @@ class Incident(Base):
         DateTime(timezone=True),
         nullable=True
     )
+    resolution_reason = Column(String(30), nullable=True)
 
     risk_breakdown = Column(JSONB, nullable=False, server_default="[]")
     subject = Column(Text, nullable=True)

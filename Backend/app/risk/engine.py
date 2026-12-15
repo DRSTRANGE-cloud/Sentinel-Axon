@@ -5,7 +5,8 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable
 
-from app.risk.rules import ORDER_TOTAL_TOLERANCE, S8_LARGE_EXPORT_COUNT, S8_LARGE_EXPORT_POINTS, SINGLE_RULES, W1_ESCALATION_COUNT, W1_ESCALATION_POINTS, W9_OWNERSHIP_POINTS, WINDOW_RULES
+from app.core.config import get_settings
+from app.risk.rules import ORDER_TOTAL_TOLERANCE, S8_LARGE_EXPORT_COUNT, S8_LARGE_EXPORT_POINTS, SINGLE_RULES, W1_ESCALATION_COUNT, W1_ESCALATION_POINTS, W8_ANOMALOUS_POINTS, W9_OWNERSHIP_POINTS, WINDOW_RULES
 
 
 @dataclass(frozen=True)
@@ -72,11 +73,17 @@ def evaluate_event(event: Any, history: Iterable[Any] = ()) -> list[FiredRule]:
     fired: dict[str, int] = {}
     rule_subjects: dict[str, str | None] = {}
 
+    if kind == "RATE_LIMITED":
+        fired["S2"] = SINGLE_RULES["S2"].points
     if kind == "LOGIN_FAILED":
         fired["S1"] = SINGLE_RULES["S1"].points
-    if kind == "AUTHZ_DENIED":
-        fired["S4" if metadata.get("guard") == "ownership" else "S3"] = SINGLE_RULES["S4" if metadata.get("guard") == "ownership" else "S3"].points
-    if kind == "PROFILE_UPDATE" and set(metadata.get("changed_fields") or ()) & {"email", "password"}:
+    guard = metadata.get("guard")
+    if kind == "AUTHZ_DENIED" and isinstance(guard, str) and guard in {"protect", "admin", "admin_or_seller", "ownership"}:
+        rule_id = "S4" if guard == "ownership" else "S3"
+        fired[rule_id] = SINGLE_RULES[rule_id].points
+    changed_fields = metadata.get("changed_fields")
+    valid_changed_fields = isinstance(changed_fields, (list, tuple, set, frozenset)) and all(isinstance(item, str) for item in changed_fields)
+    if kind == "PROFILE_UPDATE" and valid_changed_fields and set(changed_fields) & {"email", "password"}:
         fired["S5"] = SINGLE_RULES["S5"].points
     if kind == "ROLE_CHANGE":
         fired["S6"] = SINGLE_RULES["S6"].points
@@ -86,8 +93,32 @@ def evaluate_event(event: Any, history: Iterable[Any] = ()) -> list[FiredRule]:
         fired["S8"] = S8_LARGE_EXPORT_POINTS if _int(metadata.get("record_count")) >= S8_LARGE_EXPORT_COUNT else SINGLE_RULES["S8"].points
     if kind == "ORDER_PLACED":
         client_total, server_total = metadata.get("items_total_client"), metadata.get("items_total_server")
-        if client_total is not None and server_total is not None and abs(_decimal(client_total) - _decimal(server_total)) > Decimal(str(ORDER_TOTAL_TOLERANCE)):
+        client_amount, server_amount = _valid_decimal(client_total), _valid_decimal(server_total)
+        if client_amount is not None and server_amount is not None and abs(client_amount - server_amount) > Decimal(str(ORDER_TOTAL_TOLERANCE)):
             fired["S9"] = SINGLE_RULES["S9"].points
+        payment_method = metadata.get("payment_method")
+        first_order = metadata.get("first_order")
+        new_address = metadata.get("new_shipping_address")
+        amount = _valid_decimal(server_total)
+        if (
+            payment_method == "COD"
+            and isinstance(first_order, bool) and isinstance(new_address, bool)
+            and (first_order or new_address)
+            and amount is not None
+            and amount >= Decimal(str(get_settings().cod_high_value_threshold))
+        ):
+            w8 = WINDOW_RULES["W8"]
+            fired["W8"] = w8.points
+            rule_subjects["W8"] = user
+            anomalous_login = any(
+                _get(item, "event_type") == "LOGIN_SUCCESS"
+                and _get(item, "user_identifier") == user
+                and _within(item, event, w8.window_minutes)
+                and _anomalous_success(previous, item)
+                for item in previous
+            )
+            if anomalous_login:
+                fired["W8"] = W8_ANOMALOUS_POINTS
 
     w1 = WINDOW_RULES["W1"]
     recent5 = [e for e in events if kind == "LOGIN_FAILED" and _get(e, "event_type") == "LOGIN_FAILED" and _within(e, event, w1.window_minutes)]
@@ -101,7 +132,13 @@ def evaluate_event(event: Any, history: Iterable[Any] = ()) -> list[FiredRule]:
         )
         fired["W1"] = W1_ESCALATION_POINTS if matching_count >= W1_ESCALATION_COUNT else w1.points
         user_count = sum(_get(e, "user_identifier") == user for e in recent5) if user is not None else 0
-        rule_subjects["W1"] = user if user_count >= w1.threshold else (str(ip) if ip is not None else user)
+        ip_count = sum(_get(e, "ip_address") == ip for e in recent5) if ip is not None else 0
+        if ip_count >= w1.threshold:
+            rule_subjects["W1"] = str(ip)
+        elif user_count >= w1.threshold:
+            rule_subjects["W1"] = user
+        else:
+            rule_subjects["W1"] = str(ip) if ip is not None else user
 
     w2 = WINDOW_RULES["W2"]
     recent10 = [e for e in events if kind == "LOGIN_FAILED" and _get(e, "event_type") == "LOGIN_FAILED" and _within(e, event, w2.window_minutes)]
@@ -145,9 +182,28 @@ def evaluate_event(event: Any, history: Iterable[Any] = ()) -> list[FiredRule]:
         user_denials = user is not None and sum(_get(e, "user_identifier") == user for e in denials) >= w9.threshold
         ip_denials = ip is not None and sum(_get(e, "ip_address") == ip for e in denials) >= w9.threshold
         if user_denials or ip_denials:
-            ownership_orders = { _metadata(e).get("order_id") for e in denials if _metadata(e).get("guard") == "ownership" and _metadata(e).get("order_id") }
+            ownership_orders = set()
+            for denial in denials:
+                denial_metadata = _metadata(denial)
+                order_id = denial_metadata.get("order_id")
+                if denial_metadata.get("guard") == "ownership" and isinstance(order_id, (str, int)) and order_id:
+                    ownership_orders.add(str(order_id))
             fired["W9"] = W9_OWNERSHIP_POINTS if len(ownership_orders) >= w9.threshold else w9.points
             rule_subjects["W9"] = user if user_denials and user is not None else (str(ip) if ip is not None else user)
+
+    w10 = WINDOW_RULES["W10"]
+    if kind in {"REVIEW_CREATED", "CONTACT_SUBMITTED"}:
+        key = user if kind == "REVIEW_CREATED" else (str(ip) if ip is not None else None)
+        if key is not None:
+            matching = [
+                item for item in events
+                if _get(item, "event_type") == kind
+                and _within(item, event, w10.window_minutes)
+                and ( _get(item, "user_identifier") == user if kind == "REVIEW_CREATED" else _get(item, "ip_address") == ip )
+            ]
+            if len(matching) >= w10.threshold:
+                fired["W10"] = w10.points
+                rule_subjects["W10"] = str(key)
 
     contributors: dict[str, list[Any]] = {rule_id: [event] for rule_id in fired if rule_id.startswith("S")}
     if "W1" in fired:
@@ -166,6 +222,8 @@ def evaluate_event(event: Any, history: Iterable[Any] = ()) -> list[FiredRule]:
         contributors["W7"] = [*anomalous_recent, event]
     if "W9" in fired:
         contributors["W9"] = denials
+    if "W10" in fired:
+        contributors["W10"] = matching
     result = []
     for rule_id, points in fired.items():
         ids = tuple(sorted({str(_get(item, "id")) for item in contributors.get(rule_id, [event]) if _get(item, "id") is not None}))
@@ -181,12 +239,15 @@ def _has_anomalous_prior(events: list[Any], event: Any) -> bool:
 def _int(value: Any) -> int:
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 
-def _decimal(value: Any) -> Decimal:
+def _valid_decimal(value: Any) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
     try:
-        return Decimal(str(value))
+        result = Decimal(str(value))
     except (InvalidOperation, TypeError, ValueError):
-        return Decimal(0)
+        return None
+    return result if result.is_finite() else None

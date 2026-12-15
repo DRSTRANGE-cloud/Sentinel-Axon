@@ -5,21 +5,23 @@ from datetime import datetime, timezone
 from io import BytesIO
 from textwrap import wrap
 from typing import Any
-from uuid import UUID
 
-from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.models.agent_output import AgentOutput
+from app.models.application import Application
 from app.models.incident import Incident
+from app.repositories.incident_repository import linked_events
 
 
 SENSITIVE_KEY_PARTS = ("password", "secret", "token", "api_key", "apikey", "authorization")
 
 
 def build_incident_report_pdf(db: Session, incident: Incident) -> bytes:
-    application_name = _get_application_name(db, incident.application_id)
-    events = _get_incident_events(db, incident.id)
-    agent_outputs = _get_agent_outputs(db, incident.id)
+    application = db.query(Application).filter(Application.id == incident.application_id).first()
+    application_name = application.name if application else None
+    events = linked_events(db, incident.id)
+    agent_outputs = db.query(AgentOutput).filter(AgentOutput.incident_id == incident.id).order_by(AgentOutput.started_at.asc()).all()
     generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     metadata = _redact_mapping(incident.incident_metadata or {})
 
@@ -32,140 +34,60 @@ def build_incident_report_pdf(db: Session, incident: Incident) -> bytes:
     _kv(lines, "Severity", incident.severity)
     _kv(lines, "Application", application_name or str(incident.application_id))
     _kv(lines, "Risk Score", str(incident.risk_score))
-    _kv(lines, "Status", str(metadata.get("status", "Unknown")))
-    _kv(lines, "User", _first_available(metadata, "user", "user_identifier", "user_id") or "Unknown")
-    _kv(lines, "Source IP", _first_available(metadata, "source_ip", "ip_address") or "Unknown")
+    _kv(lines, "Status", str(incident.status or "Unknown"))
+    _kv(lines, "User", _first_available(metadata, "user", "user_identifier", "user_id") or "Not available: incident has no user field")
+    _kv(lines, "Source IP", _first_available(metadata, "source_ip", "ip_address") or "Not available: incident has no source IP field")
     _kv(lines, "Generated Time", generated_at)
 
     _section(lines, "Executive Summary")
     _kv(lines, "Threat Type", _first_available(metadata, "threat_type", "classification", "event_type") or incident.title)
-    _paragraph(lines, "Attack Sequence", _stringify(incident.attack_chain or metadata.get("attack_sequence", "Not available")))
-    _paragraph(lines, "Description", incident.description or "No incident description available.")
+    _paragraph(lines, "Attack Sequence", _stringify(incident.attack_chain) if incident.attack_chain else "Not available: no attack chain recorded")
+    _paragraph(lines, "Description", incident.description or "Not available: no AI summary recorded")
 
     _section(lines, "Correlated Security Telemetry")
     if events:
         for event in events:
-            _kv(lines, "Event", f"{event.get('created_at', 'Unknown')} | {event.get('event_type', 'Unknown')}")
-            _kv(lines, "Source IP", str(event.get("ip_address") or "Unknown"))
-            _paragraph(lines, "Metadata", _stringify(_redact_mapping(event.get("metadata") or {})))
+            _kv(lines, "Event", f"{event.created_at or 'Unknown'} | {event.event_type}")
+            _kv(lines, "Source IP", str(event.ip_address or "Not provided"))
+            _paragraph(lines, "Metadata", _stringify(_redact_mapping(event.event_metadata or {})))
             _spacer(lines)
     else:
-        _paragraph(lines, "Events", "No incident_events relationship data available for this incident.")
+        _paragraph(lines, "Events", "Not available: no linked events for this incident")
 
     _section(lines, "Risk Breakdown")
-    risk_factors = metadata.get("risk_factors")
+    risk_factors = incident.risk_breakdown
     if risk_factors:
-        _paragraph(lines, "Risk Factors", _stringify(risk_factors))
+        _paragraph(lines, "Risk Factors", _stringify(_redact_mapping({"rules": risk_factors})))
     else:
         _kv(lines, "Incident Risk Score", str(incident.risk_score))
-        _paragraph(lines, "Risk Factors", "No detailed backend risk factor breakdown available.")
+        _paragraph(lines, "Risk Factors", "Not available: no rules were recorded for this incident")
 
     _section(lines, "Multi-Agent AI Findings")
     if agent_outputs:
-        grouped = _group_agent_outputs(agent_outputs)
-        for agent_name, outputs in grouped.items():
-            _kv(lines, "Agent", agent_name)
-            for output in outputs:
-                _paragraph(lines, "Finding", _stringify(_redact_mapping(output)))
+        for output in agent_outputs:
+            _kv(lines, "Stage", output.stage)
+            _kv(lines, "Stage status", output.status)
+            if output.error:
+                _paragraph(lines, "Stage error", output.error)
+            if output.output:
+                _paragraph(lines, "Finding", _stringify(_redact_mapping(output.output)))
     else:
-        _paragraph(lines, "Agent Outputs", "No agent_outputs data available for this incident.")
+        _paragraph(lines, "Agent Outputs", "Not available: incident has not been investigated yet")
 
     _section(lines, "Response Recommendations")
     if incident.recommendation:
         _paragraph(lines, "Recommendation", incident.recommendation)
     else:
         recommendation = _first_agent_recommendation(agent_outputs)
-        _paragraph(lines, "Recommendation", recommendation or "No response recommendation available.")
+        _paragraph(lines, "Recommendation", recommendation or "Not available: no response recommendation recorded")
 
     return _render_pdf(lines)
 
 
-def _get_application_name(db: Session, application_id: UUID) -> str | None:
-    result = db.execute(
-        text("SELECT name FROM applications WHERE id = :application_id"),
-        {"application_id": str(application_id)},
-    ).mappings().first()
-    return str(result["name"]) if result and result.get("name") else None
-
-
-def _get_incident_events(db: Session, incident_id: UUID) -> list[dict[str, Any]]:
-    if not _table_exists(db, "incident_events"):
-        return []
-
-    result = db.execute(
-        text(
-            """
-            SELECT e.id, e.created_at, e.event_type, e.ip_address, e.metadata, e.risk_points
-            FROM incident_events ie
-            JOIN events e ON e.id = ie.event_id
-            WHERE ie.incident_id = :incident_id
-            ORDER BY e.created_at ASC
-            """
-        ),
-        {"incident_id": str(incident_id)},
-    )
-    return [dict(row) for row in result.mappings().all()]
-
-
-def _get_agent_outputs(db: Session, incident_id: UUID) -> list[dict[str, Any]]:
-    if not _table_exists(db, "agent_outputs"):
-        return []
-
-    columns = {row["column_name"] for row in db.execute(
-        text(
-            """
-            SELECT column_name
-            FROM information_schema.columns
-            WHERE table_name = 'agent_outputs'
-            """
-        )
-    ).mappings()}
-
-    if "incident_id" not in columns:
-        return []
-
-    result = db.execute(
-        text("SELECT * FROM agent_outputs WHERE incident_id = :incident_id"),
-        {"incident_id": str(incident_id)},
-    )
-    return [_redact_mapping(dict(row)) for row in result.mappings().all()]
-
-
-def _table_exists(db: Session, table_name: str) -> bool:
-    result = db.execute(
-        text(
-            """
-            SELECT EXISTS (
-                SELECT 1
-                FROM information_schema.tables
-                WHERE table_schema = 'public'
-                AND table_name = :table_name
-            )
-            """
-        ),
-        {"table_name": table_name},
-    ).scalar()
-    return bool(result)
-
-
-def _group_agent_outputs(agent_outputs: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
-    grouped: dict[str, list[dict[str, Any]]] = {}
+def _first_agent_recommendation(agent_outputs: list[AgentOutput]) -> str | None:
     for output in agent_outputs:
-        agent_name = str(
-            output.get("agent")
-            or output.get("agent_name")
-            or output.get("agent_type")
-            or "Unknown Agent"
-        )
-        grouped.setdefault(agent_name, []).append(output)
-    return grouped
-
-
-def _first_agent_recommendation(agent_outputs: list[dict[str, Any]]) -> str | None:
-    for output in agent_outputs:
-        for key in ("recommendation", "recommendations", "response_recommendation"):
-            if output.get(key):
-                return _stringify(output[key])
+        if output.stage == "response_recommendation" and output.status == "succeeded" and output.output:
+            return _stringify(output.output.get("recommendations"))
     return None
 
 

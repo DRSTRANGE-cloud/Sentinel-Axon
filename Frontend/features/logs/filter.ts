@@ -20,6 +20,7 @@ export function filterLogs(records: LogRecord[], filters: LogFilters) {
         record.source,
         record.application,
         record.event,
+        record.eventType,
         record.message,
       ]
         .join(" ")
@@ -29,7 +30,7 @@ export function filterLogs(records: LogRecord[], filters: LogFilters) {
     const matchesLevel = filters.level === "ALL" || record.level === filters.level;
     const matchesApplication =
       filters.application === "ALL" || record.application === filters.application;
-    const matchesEvent = filters.event === "ALL" || record.event === filters.event;
+    const matchesEvent = filters.event === "ALL" || record.eventType === filters.event;
 
     return matchesSearch && matchesLevel && matchesApplication && matchesEvent;
   });
@@ -38,6 +39,6 @@ export function filterLogs(records: LogRecord[], filters: LogFilters) {
 export function getFilterOptions(records: LogRecord[]) {
   return {
     applications: Array.from(new Set(records.map((record) => record.application))).sort(),
-    events: Array.from(new Set(records.map((record) => record.event))).sort(),
+    events: Array.from(new Map(records.map((record) => [record.eventType, record.event])).entries()).sort(([a], [b]) => a.localeCompare(b)).map(([value, label]) => ({ value, label })),
   };
 }

@@ -33,7 +33,7 @@ HH has no public route for bootstrapping the first administrator. The harness re
 
 The baseline creates ordinary accounts, browses, places COD and paid orders, reviews a product, delivers seller-owned orders, and lists users once. It includes one wrong password. The baseline target is zero incidents. The attack suite covers the nine scenarios in the task, followed by application-key and Logs isolation checks.
 
-S1 explicitly deferred W8, while scenario 9 expects W8. That case is retained as an assertion and will report a failure until the rule is implemented; the harness does not synthesize or infer W8. The ATO scenario also asserts all contract rules and severity, so any incomplete rule attribution appears in the result.
+The takeover scenarios assert their contract rules and severity, including the anomalous-login COD order rule. The harness posts only the contract's event types and metadata keys.
 
 ## Direct replay for a synthetic demo application
 
@@ -50,7 +50,7 @@ python harness/run.py --direct \
 
 Direct mode refuses applications outside a workspace with `is_synthetic=true`. It posts valid contract payloads with `harness-<runid>-...` identifiers and documentation-range IPs. Use a fresh synthetic application when you want a clean replay. The key is not written to the result files.
 
-`--with-ai` optionally calls the current analyst endpoint, `POST /v1/agent/analyze`, once if a scenario produced an incident. It is outside the default run; the local Compose stack leaves `GROQ_API_KEY` unset.
+`--with-ai` optionally calls an analyst endpoint if a scenario produced an incident. It is outside the default run; the local Compose stack leaves `GROQ_API_KEY` unset.
 
 ## Adding a scenario
 

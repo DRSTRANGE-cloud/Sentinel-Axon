@@ -40,6 +40,7 @@ def overview_stats(db: Session, workspace_id: UUID | None = None, application_id
     return {
         "events_total": event_query.count(),
         "events_24h": event_query.filter(Event.created_at >= since).count(),
+        "last_event_at": event_query.with_entities(func.max(Event.created_at)).scalar(),
         "events_per_hour": events_per_hour,
         "incidents_by_severity": {key: severities.get(key, 0) for key in ("LOW", "MEDIUM", "HIGH", "CRITICAL")},
         "incidents_by_status": normalized_statuses,

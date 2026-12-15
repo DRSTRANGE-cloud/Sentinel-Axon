@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     analyst_api_token: str | None = None
     groq_api_key: str | None = None
     groq_model: str = "openai/gpt-oss-20b"
+    groq_timeout_seconds: float = 30.0
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000,https://sentinel-axon.vercel.app"
     incident_min_score: int = 40
     cod_high_value_threshold: int = 5000

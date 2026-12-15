@@ -5,7 +5,7 @@ from app.core.config import get_settings
 from app.api.routes.events import router as events_router
 from app.api.routes.applications import router as applications_router
 from app.api.routes.incidents import router as incidents_router
-from app.api.routes.agent import router as agent_router
+from app.api.routes.investigations import router as investigations_router
 from app.api.routes.workspaces import router as workspaces_router
 from app.api.routes.stats import router as stats_router
 from app.api.routes.auth import router as auth_router
@@ -30,7 +30,7 @@ app.add_middleware(
 app.include_router(applications_router)
 app.include_router(events_router)
 app.include_router(incidents_router)
-app.include_router(agent_router)
+app.include_router(investigations_router)
 app.include_router(workspaces_router)
 app.include_router(stats_router)
 app.include_router(auth_router)

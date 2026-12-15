@@ -35,6 +35,7 @@ class IncidentResponse(BaseModel):
     risk_breakdown: list[Dict[str, Any]] = Field(default_factory=list)
     subject: str | None = None
     last_event_at: Any | None = None
+    resolution_reason: Literal["analyst", "auto_quiet_period"] | None = None
 
     class Config:
         from_attributes = True

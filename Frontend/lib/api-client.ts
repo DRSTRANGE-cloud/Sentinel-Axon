@@ -12,15 +12,16 @@ async function request(path: string, init: RequestInit = {}): Promise<Response> 
   try {
     const response = await fetch(apiUrl(path), { cache: "no-store", ...init, signal });
     if (!response.ok) {
-      throw new Error(`${method} /${normalizedPath} failed with ${response.status}`);
+      const cause = response.status === 401 ? "access key rejected" : response.status === 503 ? "not configured" : response.status >= 500 ? "backend error" : "request failed";
+      throw new Error(`${method} /${normalizedPath}: ${cause} (HTTP ${response.status}).`);
     }
     return response;
   } catch (error) {
     if (error instanceof Error && error.message.startsWith(`${method} /${normalizedPath}`)) throw error;
     if (error instanceof DOMException && error.name === "TimeoutError") {
-      throw new Error(`${method} /${normalizedPath} timed out after ${API_TIMEOUT_MS / 1000} seconds.`);
+      throw new Error(`${method} /${normalizedPath}: cannot reach the backend (HTTP 504); request timed out after ${API_TIMEOUT_MS / 1000} seconds.`);
     }
-    throw new Error(`${method} /${normalizedPath} could not reach the Sentinel API.`);
+    throw new Error(`${method} /${normalizedPath}: cannot reach the backend (HTTP 502).`);
   }
 }
 

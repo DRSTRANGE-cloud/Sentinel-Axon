@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import IncidentsView from "@/features/incidents/components/IncidentsView";
-
-export const metadata: Metadata = { title: "Incidents", description: "Review incident summaries and reports from the Sentinel API." };
-export default function IncidentsPage() { return <IncidentsView />; }
+import IncidentList from "@/features/incidents/components/IncidentList";
+export const metadata: Metadata = { title: "Incidents", description: "Filter and review Sentinel incidents." };
+export default function IncidentsPage() { return <IncidentList />; }

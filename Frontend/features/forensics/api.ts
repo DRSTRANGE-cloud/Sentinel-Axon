@@ -32,6 +32,13 @@ export async function fetchForensicEvent(eventId?: string): Promise<ForensicEven
   return event ? mapEvent(event) : null;
 }
 
+export async function fetchEntityTimeline(entityType: "user_identifier" | "ip_address", value: string): Promise<ForensicEvent[]> {
+  const query = new URLSearchParams({ [entityType]: value, limit: "200", offset: "0" });
+  const data = await apiJson<EventsApiResponse>(`/v1/events?${query}`, { headers: { Accept: "application/json" } });
+  if (!data || !Array.isArray(data.events)) throw new Error("GET /v1/events returned an unexpected response shape.");
+  return data.events.map(mapEvent).reverse();
+}
+
 function mapEvent(event: BackendEvent): ForensicEvent {
   const metadata = event.event_metadata ?? {};
   const rawSeverity = metadata.severity ?? metadata.level;

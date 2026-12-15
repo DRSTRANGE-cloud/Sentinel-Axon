@@ -21,7 +21,7 @@ export function LogsHeader({ isLoading, lastUpdated, onRefresh }: LogsHeaderProp
         disabled={isLoading}
         className="flex items-center gap-2 border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-foreground hover:border-accent disabled:cursor-not-allowed disabled:opacity-60"
       >
-        <RefreshCw className={`h-3.5 w-3.5 text-accent ${isLoading ? "animate-spin" : ""}`} />
+        <RefreshCw className="h-3.5 w-3.5 text-accent" />
         {isLoading ? "Refreshing" : "Refresh"}
       </button>
     </div>

@@ -16,6 +16,7 @@ class AgentOutput(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    run_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
     incident_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False)
     stage: Mapped[str] = mapped_column(String(40), nullable=False, server_default="log_analysis")
     status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="running")

@@ -8,7 +8,7 @@ const levels: Array<"ALL" | LogLevel> = ["ALL", "UNKNOWN", "DEBUG", "INFO", "WAR
 interface LogsFiltersProps {
   filters: LogFilters;
   applications: string[];
-  events: string[];
+  events: Array<{ value: string; label: string }>;
   onChange: (filters: LogFilters) => void;
 }
 
@@ -45,7 +45,7 @@ export function LogsFilters({ filters, applications, events, onChange }: LogsFil
       <FilterSelect
         label="Event"
         value={filters.event}
-        options={["ALL", ...events]}
+        options={[{ value: "ALL", label: "ALL" }, ...events]}
         onChange={(value) => onChange({ ...filters, event: value })}
       />
     </section>
@@ -60,7 +60,7 @@ function FilterSelect({
 }: {
   label: string;
   value: string;
-  options: string[];
+  options: Array<string | { value: string; label: string }>;
   onChange: (value: string) => void;
 }) {
   return (
@@ -73,11 +73,12 @@ function FilterSelect({
         onChange={(event) => onChange(event.target.value)}
         className="h-9 bg-background border border-border px-2 font-sans text-xs text-foreground focus:outline-none focus:border-accent"
       >
-        {options.map((option) => (
-          <option key={option} value={option}>
-            {option}
+        {options.map((option) => {
+          const item = typeof option === "string" ? { value: option, label: option } : option;
+          return <option key={item.value} value={item.value}>
+            {item.label}
           </option>
-        ))}
+        })}
       </select>
     </label>
   );

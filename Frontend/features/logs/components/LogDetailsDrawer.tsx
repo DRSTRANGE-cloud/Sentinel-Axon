@@ -61,6 +61,14 @@ export function LogDetailsDrawer({ log, copied, onCopy, onClose }: LogDetailsDra
             </pre>
           </section>
 
+          <section className="border border-border bg-background p-3">
+            <h3 className="font-sans text-xs font-bold tracking-wider text-foreground">ENTITY TIMELINE</h3>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {typeof log.raw.user_identifier === "string" && log.raw.user_identifier ? <Link href={`/forensics?user=${encodeURIComponent(log.raw.user_identifier)}`} className="border border-border px-3 py-1.5 text-xs text-accent hover:border-accent">User: {log.raw.user_identifier}</Link> : null}
+              {typeof log.raw.ip_address === "string" && log.raw.ip_address ? <Link href={`/forensics?ip=${encodeURIComponent(log.raw.ip_address)}`} className="border border-border px-3 py-1.5 text-xs text-accent hover:border-accent">IP: {log.raw.ip_address}</Link> : null}
+            </div>
+          </section>
+
           {(log.relatedForensicsId || log.relatedIncidentId) && (
             <section className="border border-border bg-background p-3">
               <h3 className="font-sans text-xs font-bold tracking-wider text-foreground">RELATED CONTEXT</h3>

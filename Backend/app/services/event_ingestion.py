@@ -15,7 +15,7 @@ def ingest_event(db: Session, event: Event) -> Event:
     try:
         now = datetime.utcnow()
         history = recent_for_application(db, event.application_id, now - timedelta(minutes=INCIDENT_WINDOW_MINUTES)) if event.event_type in WINDOW_TRIGGER_TYPES else []
-        if event.event_type in {"LOGIN_SUCCESS", "PROFILE_UPDATE", "ROLE_CHANGE", "DATA_EXPORT"} and event.user_identifier:
+        if event.event_type in {"LOGIN_SUCCESS", "PROFILE_UPDATE", "ROLE_CHANGE", "DATA_EXPORT", "ORDER_PLACED"} and event.user_identifier:
             context = {str(item.id): item for item in history}
             for item in prior_user_events(db, event.application_id, event.user_identifier, event.ip_address, now):
                 context[str(item.id)] = item
@@ -56,23 +56,6 @@ def _form_or_merge_incident(db: Session, event: Event, history: list[Event], fir
         if prior is not None:
             prior.subject = event.user_identifier
 
-    breakdown = list((prior.risk_breakdown if prior else None) or [])
-    by_id = {item["rule_id"]: item for item in breakdown if isinstance(item, dict) and "rule_id" in item}
-    for rule in fired:
-        item = by_id.get(rule.rule_id)
-        if item is None:
-            item = {"rule_id": rule.rule_id, "points": rule.points, "event_ids": []}
-            breakdown.append(item)
-            by_id[rule.rule_id] = item
-        else:
-            # A tiered rule (W1/S8) can escalate while its incident is open.
-            item["points"] = max(int(item.get("points", 0)), rule.points)
-        for event_id in rule.event_ids or (str(event.id),):
-            if event_id not in item["event_ids"]:
-                item["event_ids"].append(event_id)
-    score = min(INCIDENT_SCORE_CAP, sum(int(item.get("points", 0)) for item in breakdown))
-    if score < settings.incident_min_score:
-        return
     if prior is None:
         expired = db.query(Incident).filter(
             Incident.application_id == event.application_id,
@@ -83,6 +66,33 @@ def _form_or_merge_incident(db: Session, event: Event, history: list[Event], fir
         for old in expired:
             old.status = "resolved"
             old.resolved_at = datetime.now(timezone.utc)
+            old.resolution_reason = "auto_quiet_period"
+
+    breakdown = list((prior.risk_breakdown if prior else None) or [])
+    by_id = {item["rule_id"]: item for item in breakdown if isinstance(item, dict) and "rule_id" in item}
+    if prior is None:
+        cutoff = now - timedelta(minutes=INCIDENT_WINDOW_MINUTES)
+        ordered_history = sorted(
+            (item for item in history if item.created_at >= cutoff),
+            key=lambda item: item.created_at,
+        )
+        relevant_history = sorted(
+            (
+                item for item in ordered_history
+                if (event.user_identifier is not None and item.user_identifier == event.user_identifier)
+                or (ip_subject is not None and item.ip_address is not None and str(item.ip_address) == ip_subject)
+            ),
+            key=lambda item: item.created_at,
+        )
+        for historical_event in relevant_history:
+            earlier = [item for item in ordered_history if item.created_at < historical_event.created_at]
+            for historical_rule in evaluate_event(historical_event, earlier):
+                _append_breakdown_rule(breakdown, by_id, historical_rule, historical_event.id)
+    for rule in fired:
+        _append_breakdown_rule(breakdown, by_id, rule, event.id)
+    score = min(INCIDENT_SCORE_CAP, sum(int(item.get("points", 0)) for item in breakdown))
+    if score < settings.incident_min_score:
+        return
     severity = next(name for maximum, name in SEVERITY_BANDS if score <= maximum)
     incident = prior or Incident(
         application_id=event.application_id,
@@ -111,3 +121,17 @@ def _form_or_merge_incident(db: Session, event: Event, history: list[Event], fir
             exists = db.query(IncidentEvent).filter_by(incident_id=incident.id, event_id=linked.id).first()
             if not exists:
                 db.add(IncidentEvent(incident_id=incident.id, event_id=linked.id))
+
+
+def _append_breakdown_rule(breakdown: list[dict], by_id: dict[str, dict], rule, fallback_event_id) -> None:
+    item = by_id.get(rule.rule_id)
+    if item is None:
+        item = {"rule_id": rule.rule_id, "points": rule.points, "event_ids": []}
+        breakdown.append(item)
+        by_id[rule.rule_id] = item
+    else:
+        # A tiered rule (W1/S8) can escalate while its incident is open.
+        item["points"] = max(int(item.get("points", 0)), rule.points)
+    for event_id in rule.event_ids or (str(fallback_event_id),):
+        if event_id not in item["event_ids"]:
+            item["event_ids"].append(event_id)

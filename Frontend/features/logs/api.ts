@@ -21,8 +21,11 @@ interface BackendEvent {
   risk_points?: number | null;
 }
 
-export async function fetchEventLogs(limit = 50): Promise<LogRecord[]> {
-  const data = await apiJson<EventsApiResponse>(`/v1/events?limit=${limit}`, {
+export async function fetchEventLogs(limit = 50, offset = 0, eventType?: string, applicationId?: string): Promise<{ logs: LogRecord[]; total: number }> {
+  const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  if (eventType) query.set("event_type", eventType);
+  if (applicationId) query.set("application_id", applicationId);
+  const data = await apiJson<EventsApiResponse>(`/v1/events?${query}`, {
     headers: {
       Accept: "application/json",
     },
@@ -35,7 +38,7 @@ export async function fetchEventLogs(limit = 50): Promise<LogRecord[]> {
     throw new Error("GET /v1/events returned an event without a valid ID.");
   }
 
-  return data.events.map(mapEventToLogRecord);
+  return { logs: data.events.map(mapEventToLogRecord), total: data.total };
 }
 
 function mapEventToLogRecord(event: BackendEvent): LogRecord {
@@ -48,7 +51,8 @@ function mapEventToLogRecord(event: BackendEvent): LogRecord {
     level: getLevel(metadata),
     source: event.ip_address ?? event.user_identifier ?? "Unknown",
     application: event.application_id || "Unknown",
-    event: eventType,
+    event: readableEventType(eventType),
+    eventType,
     message: buildEventMessage(event),
     relatedForensicsId: event.id,
     raw: {
@@ -65,6 +69,10 @@ function mapEventToLogRecord(event: BackendEvent): LogRecord {
       risk_points: event.risk_points,
     },
   };
+}
+
+function readableEventType(value: string): string {
+  return value.toLowerCase().split("_").map((part) => part ? part[0].toUpperCase() + part.slice(1) : part).join(" ");
 }
 
 function getLevel(metadata: Record<string, unknown>): LogLevel {

@@ -18,18 +18,18 @@ import {
 import { useEventLogs } from "@/features/logs/hooks";
 import { ErrorState } from "@/components/ui/ErrorState";
 
-const pageSize = 5;
+const pageSize = 50;
 export default function LogsPage() {
   const [filters, setFilters] = useState<LogFilters>(defaultLogFilters);
   const [page, setPage] = useState(1);
   const [selectedLog, setSelectedLog] = useState<LogRecord | null>(null);
   const [copied, setCopied] = useState(false);
-  const { logs, isLoading, error, lastUpdated, refresh, setError } = useEventLogs();
+  const { logs, total, isLoading, error, lastUpdated, refresh, setError } = useEventLogs(page, pageSize, filters.event === "ALL" ? undefined : filters.event, filters.application === "ALL" ? undefined : filters.application);
 
   const options = useMemo(() => getFilterOptions(logs), [logs]);
   const filteredLogs = useMemo(() => filterLogs(logs, filters), [logs, filters]);
-  const pageCount = Math.ceil(filteredLogs.length / pageSize);
-  const visibleLogs = filteredLogs.slice((page - 1) * pageSize, page * pageSize);
+  const pageCount = Math.ceil(total / pageSize);
+  const visibleLogs = filteredLogs;
 
   const updateFilters = (nextFilters: LogFilters) => {
     setFilters(nextFilters);
@@ -70,10 +70,10 @@ export default function LogsPage() {
         <ErrorState title="Refresh failed; showing the last successful results" message={error} onRetry={refresh} />
       ) : null}
 
-      <LogsPagination
+    <LogsPagination
         page={page}
         pageCount={pageCount}
-        total={filteredLogs.length}
+      total={total}
         pageSize={pageSize}
         onPageChange={(nextPage) => setPage(Math.min(Math.max(nextPage, 1), Math.max(pageCount, 1)))}
       />

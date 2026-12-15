@@ -126,7 +126,7 @@ flowchart TD
 | Frontend | Next.js 16, React 19, TypeScript, Tailwind CSS v4 |
 | Backend | Python, FastAPI, Pydantic Settings, SQLAlchemy, Alembic |
 | Database | PostgreSQL on Neon |
-| AI SDK | Groq Python SDK (agent analysis endpoint) |
+| AI SDK | Groq Python SDK (three-stage incident investigation) |
 | Tests | pytest and httpx |
 
 ## 🚀 Getting Started
@@ -156,7 +156,9 @@ npm install
 npm run dev
 ```
 
-Set `NEXT_PUBLIC_API_BASE_URL` to the backend origin when it differs from `http://127.0.0.1:8000`.
+Set `BACKEND_URL` on the server when using the protected backend proxy.
+
+The dashboard reads server-only `DASHBOARD_AUTH` (`on` by default, or `off`). In `on` mode, enter the shared `ANALYST_API_TOKEN` at `/login`; Next.js checks it against `/v1/auth/check` and stores it in a secure, httpOnly cookie for 30 days. In `off` mode, the server proxy uses `ANALYST_API_TOKEN` on every backend request and the header shows “Open access”; configure that token before starting the dashboard. The browser never receives the backend token. The same method and path allowlist excludes administrative and ingestion routes in both modes. Set `BACKEND_URL` as a server-only variable. This is one shared analyst key, not per-user accounts. Dashboard routes are Overview (`/`), Incidents (`/incidents` and `/incidents/{id}`), Logs (`/logs`), Forensics (`/forensics`), and Applications (`/applications`). Add navigation entries in `Frontend/lib/nav.ts` only when their API works. See `docs/RUNBOOK.md` for local and deployment configuration.
 
 ## 🔌 API Reference
 
@@ -180,9 +182,12 @@ All API endpoints use the `/v1` prefix. `GET /v1/health` is public. Event ingest
 | PATCH | `/v1/incidents/{id}` | Analyst bearer | Update incident status |
 | POST | `/v1/incidents/{id}/report` | Analyst bearer | Generate a PDF report |
 | GET | `/v1/stats/overview` | Analyst bearer | Real event and incident aggregates |
-| POST | `/v1/agent/analyze?application_id={id}` | Analyst bearer | Analyze recent application events with Groq |
+| POST | `/v1/incidents/{id}/investigate` | Analyst bearer | Start or reuse a three-stage AI investigation |
+| GET | `/v1/incidents/{id}/investigation` | Analyst bearer | Read stage status, validated results, cost and timing |
 
-Risk scoring rules currently exclude S2, W8, and W10 pending the later rules pass.
+### AI investigation
+
+The deterministic rules engine creates and scores incidents. The Groq pipeline only explains the incident and recommends actions; it cannot create, remove, resolve, or rescore incidents. It stores one `agent_outputs` row per stage and stops on the first failure. Every stage uses a strict Pydantic schema, one repair attempt, and checks event IDs, rule IDs, and MITRE technique candidates against incident evidence. Recommendations always have `executed: false`. Configure `GROQ_API_KEY`, `GROQ_MODEL`, and `GROQ_TIMEOUT_SECONDS`; provider failures are saved as failed stages. The legacy `POST /v1/agent/analyze` endpoint has been removed.
 
 ## 🎯 Design Principles
 

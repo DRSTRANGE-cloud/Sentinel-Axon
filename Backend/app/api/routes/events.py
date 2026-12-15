@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from app.core.deps import Analyst, DbSession
 from app.core.security import hash_api_key, secrets_match
+from app.models.application import Application
 from app.models.event import Event
 from app.repositories.application_repository import get_application
 from app.schemas.event import EventCreate, EventListResponse, EventResponse
