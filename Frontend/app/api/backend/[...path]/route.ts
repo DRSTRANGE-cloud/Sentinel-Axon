@@ -18,7 +18,7 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
   const method = request.method.toUpperCase();
   if (!allowed(method, path)) { console.warn(`${method} /${path} 403`); return NextResponse.json({ error: "request_failed" }, { status: 403 }); }
   const jar = await cookies();
-  const token = dashboardAuthMode() === "off" ? process.env.ANALYST_API_TOKEN : jar.get("sentinel_analyst")?.value;
+  const token = dashboardAuthMode() === "off" ? process.env.ANALYST_API_TOKEN?.trim() : jar.get("sentinel_analyst")?.value;
   const backend = process.env.BACKEND_URL?.replace(/\/+$/, "");
   if (!token) { console.warn(`${method} /${path} 503`); return NextResponse.json({ error: "not_configured" }, { status: 503 }); }
   if (!backend) { console.warn(`${method} /${path} 503`); return NextResponse.json({ error: "not_configured" }, { status: 503 }); }
