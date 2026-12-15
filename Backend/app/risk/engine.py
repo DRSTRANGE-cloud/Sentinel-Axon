@@ -49,14 +49,15 @@ def _failed(events: Iterable[Any]) -> list[Any]:
 def _anomalous_success(events: list[Any], login: Any) -> bool:
     if _get(login, "event_type") != "LOGIN_SUCCESS":
         return False
-    prior = [event for event in events if _time(event) < _time(login) and _within(event, login, WINDOW_RULES["W3"].window_minutes)]
+    prior_all = [event for event in events if _time(event) < _time(login)]
+    prior_w3 = [event for event in prior_all if _within(event, login, WINDOW_RULES["W3"].window_minutes)]
     user, ip = _get(login, "user_identifier"), _get(login, "ip_address")
-    failures = _failed(prior)
+    failures = _failed(prior_w3)
     threshold = WINDOW_RULES["W3"].threshold
     fired_w3 = (user is not None and sum(_get(e, "user_identifier") == user for e in failures) >= threshold) or (
         ip is not None and sum(_get(e, "ip_address") == ip for e in failures) >= threshold
     )
-    user_history = [event for event in prior if user is not None and _get(event, "user_identifier") == user]
+    user_history = [event for event in prior_all if user is not None and _get(event, "user_identifier") == user]
     fired_w4 = bool(user_history and ip is not None and all(_get(event, "ip_address") != ip for event in user_history))
     return fired_w3 or fired_w4
 
@@ -110,7 +111,7 @@ def evaluate_event(event: Any, history: Iterable[Any] = ()) -> list[FiredRule]:
             w8 = WINDOW_RULES["W8"]
             fired["W8"] = w8.points
             rule_subjects["W8"] = user
-            anomalous_login = any(
+            anomalous_login = user is not None and any(
                 _get(item, "event_type") == "LOGIN_SUCCESS"
                 and _get(item, "user_identifier") == user
                 and _within(item, event, w8.window_minutes)

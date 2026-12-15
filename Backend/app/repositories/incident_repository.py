@@ -8,8 +8,20 @@ from app.models.incident import Incident
 from app.models.incident_event import IncidentEvent
 
 
-def get_incident(db: Session, incident_id: UUID) -> Incident | None:
-    return db.query(Incident).filter(Incident.id == incident_id).first()
+def get_incident(
+    db: Session,
+    incident_id: UUID,
+    workspace_id: UUID | None = None,
+    application_id: UUID | None = None,
+) -> Incident | None:
+    query = db.query(Incident).filter(Incident.id == incident_id)
+    if workspace_id is not None:
+        query = query.join(Application, Incident.application_id == Application.id).filter(
+            Application.workspace_id == workspace_id
+        )
+    if application_id is not None:
+        query = query.filter(Incident.application_id == application_id)
+    return query.first()
 
 
 def list_incidents(db: Session, workspace_id: UUID | None = None, application_id: UUID | None = None, status: str | None = None, severity: str | None = None) -> list[Incident]:

@@ -1,7 +1,7 @@
-from typing import Optional, Dict, Any, Literal
+from typing import Any, Dict, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.schemas.event import EventResponse
 
@@ -19,6 +19,8 @@ class IncidentCreate(BaseModel):
 
 
 class IncidentResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: UUID
     application_id: UUID
     title: str
@@ -36,9 +38,6 @@ class IncidentResponse(BaseModel):
     subject: str | None = None
     last_event_at: Any | None = None
     resolution_reason: Literal["analyst", "auto_quiet_period"] | None = None
-
-    class Config:
-        from_attributes = True
 
 
 class IncidentListResponse(BaseModel):

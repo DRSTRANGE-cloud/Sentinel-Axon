@@ -1,7 +1,11 @@
-from fastapi import FastAPI
+import logging
+
+from fastapi import FastAPI, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
 
 from app.core.config import get_settings
+from app.core.deps import DbSession
 from app.api.routes.events import router as events_router
 from app.api.routes.applications import router as applications_router
 from app.api.routes.incidents import router as incidents_router
@@ -9,6 +13,8 @@ from app.api.routes.investigations import router as investigations_router
 from app.api.routes.workspaces import router as workspaces_router
 from app.api.routes.stats import router as stats_router
 from app.api.routes.auth import router as auth_router
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="Sentinel AI Backend",
@@ -35,9 +41,29 @@ app.include_router(workspaces_router)
 app.include_router(stats_router)
 app.include_router(auth_router)
 
+
 @app.get("/v1/health")
 def health_check():
     return {
         "status": "ok",
         "service": "sentinel-ai-backend",
+    }
+
+
+@app.get("/v1/ready")
+def readiness_check(db: DbSession, response: Response):
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception:
+        logger.warning("Readiness check failed: database unreachable")
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        return {
+            "status": "unavailable",
+            "service": "sentinel-ai-backend",
+            "database": "unavailable",
+        }
+    return {
+        "status": "ready",
+        "service": "sentinel-ai-backend",
+        "database": "ok",
     }

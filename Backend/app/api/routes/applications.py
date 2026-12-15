@@ -44,16 +44,20 @@ def read_application(application_id: UUID, db: DbSession, _analyst: Analyst, wor
 
 
 @router.post("/{application_id}/rotate-key")
-def rotate_key(application_id: UUID, db: DbSession, _admin: Admin):
+def rotate_key(application_id: UUID, db: DbSession, _admin: Admin, workspace_id: UUID | None = None):
     app = get_application(db, application_id)
+    if app and workspace_id and app.workspace_id != workspace_id:
+        app = None
     if not app:
         raise HTTPException(status_code=404, detail="Application not found")
     return {"application_id": str(app.id), "api_key": rotate_application_key(db, app)}
 
 
 @router.post("/{application_id}/revoke-key", response_model=ApplicationRead)
-def revoke_key(application_id: UUID, db: DbSession, _admin: Admin):
+def revoke_key(application_id: UUID, db: DbSession, _admin: Admin, workspace_id: UUID | None = None):
     app = get_application(db, application_id)
+    if app and workspace_id and app.workspace_id != workspace_id:
+        app = None
     if not app:
         raise HTTPException(status_code=404, detail="Application not found")
     revoke_application_key(db, app)

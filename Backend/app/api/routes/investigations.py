@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.ai.pipeline import STAGES, run_investigation
 from app.core.deps import Analyst, DbSession
 from app.models.agent_output import AgentOutput
-from app.models.incident import Incident
+from app.repositories.incident_repository import get_incident
 
 router = APIRouter(prefix="/v1/incidents", tags=["Investigation"])
 
@@ -17,8 +17,15 @@ def _latest_runs(db: Session, incident_id: UUID) -> list[AgentOutput]:
 
 
 @router.post("/{incident_id}/investigate", status_code=status.HTTP_202_ACCEPTED)
-def investigate(incident_id: UUID, background: BackgroundTasks, db: DbSession, _analyst: Analyst, force: bool = Query(False)):
-    incident = db.query(Incident).filter(Incident.id == incident_id).first()
+def investigate(
+    incident_id: UUID,
+    background: BackgroundTasks,
+    db: DbSession,
+    _analyst: Analyst,
+    force: bool = Query(False),
+    workspace_id: UUID | None = None,
+):
+    incident = get_incident(db, incident_id, workspace_id=workspace_id)
     if incident is None:
         raise HTTPException(status_code=404, detail="Incident not found")
     rows = _latest_runs(db, incident_id)
@@ -37,8 +44,13 @@ def investigate(incident_id: UUID, background: BackgroundTasks, db: DbSession, _
 
 
 @router.get("/{incident_id}/investigation")
-def get_investigation(incident_id: UUID, db: DbSession, _analyst: Analyst):
-    if db.query(Incident.id).filter(Incident.id == incident_id).first() is None:
+def get_investigation(
+    incident_id: UUID,
+    db: DbSession,
+    _analyst: Analyst,
+    workspace_id: UUID | None = None,
+):
+    if get_incident(db, incident_id, workspace_id=workspace_id) is None:
         raise HTTPException(status_code=404, detail="Incident not found")
     rows = _latest_runs(db, incident_id)
     if not rows:

@@ -22,13 +22,19 @@ async function request(path: string, init: RequestInit = {}): Promise<Response> 
       const cause =
         response.status === 401 || code === "access_key_rejected"
           ? "access key rejected"
-          : response.status === 503 || code === "not_configured"
-            ? "not configured"
-            : code === "cannot_reach_backend" || response.status === 504 || (response.status === 502 && code !== "backend_error")
-              ? "cannot reach the backend"
-              : response.status >= 500 || code === "backend_error"
-                ? "backend error"
-                : "request failed";
+          : response.status === 403
+            ? "insufficient permissions"
+            : response.status === 404
+              ? "requested resource unavailable"
+              : response.status === 422
+                ? "invalid request"
+                : response.status === 503 || code === "not_configured"
+                  ? "not configured"
+                  : code === "cannot_reach_backend" || response.status === 504 || (response.status === 502 && code !== "backend_error")
+                    ? "cannot reach the backend"
+                    : response.status >= 500 || code === "backend_error"
+                      ? "backend error"
+                      : "request failed";
       throw new Error(`${method} /${normalizedPath}: ${cause} (HTTP ${response.status}).`);
     }
     return response;

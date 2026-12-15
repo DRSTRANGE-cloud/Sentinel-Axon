@@ -24,8 +24,14 @@ def get_incidents(db: DbSession, _analyst: Analyst, workspace_id: UUID | None = 
 
 
 @router.get("/{incident_id}", response_model=IncidentDetail)
-def get_incident(incident_id: UUID, db: DbSession, _analyst: Analyst):
-    incident = query_incident(db, incident_id)
+def get_incident(
+    incident_id: UUID,
+    db: DbSession,
+    _analyst: Analyst,
+    workspace_id: UUID | None = None,
+    application_id: UUID | None = None,
+):
+    incident = query_incident(db, incident_id, workspace_id=workspace_id, application_id=application_id)
     if not incident:
         raise HTTPException(status_code=404, detail="Incident not found")
     events = linked_events(db, incident.id)
@@ -33,16 +39,27 @@ def get_incident(incident_id: UUID, db: DbSession, _analyst: Analyst):
 
 
 @router.patch("/{incident_id}", response_model=IncidentResponse)
-def patch_incident_status(incident_id: UUID, payload: IncidentStatusUpdate, db: DbSession, _analyst: Analyst):
-    incident = query_incident(db, incident_id)
+def patch_incident_status(
+    incident_id: UUID,
+    payload: IncidentStatusUpdate,
+    db: DbSession,
+    _analyst: Analyst,
+    workspace_id: UUID | None = None,
+):
+    incident = query_incident(db, incident_id, workspace_id=workspace_id)
     if not incident:
         raise HTTPException(status_code=404, detail="Incident not found")
     return update_incident_status(db, incident, payload.status)
 
 
 @router.post("/{incident_id}/report")
-def generate_incident_report(incident_id: UUID, db: DbSession, _analyst: Analyst):
-    incident = query_incident(db, incident_id)
+def generate_incident_report(
+    incident_id: UUID,
+    db: DbSession,
+    _analyst: Analyst,
+    workspace_id: UUID | None = None,
+):
+    incident = query_incident(db, incident_id, workspace_id=workspace_id)
     if not incident:
         raise HTTPException(status_code=404, detail="Incident not found")
     return Response(content=build_incident_report_pdf(db, incident), media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="sentinel-incident-{incident.id}.pdf"'})

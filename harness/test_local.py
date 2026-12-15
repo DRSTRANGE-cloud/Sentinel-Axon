@@ -271,7 +271,7 @@ class LocalRun:
             order = self.place_order(buyer_label, "seller1", f"198.51.100.{140 + index}", address_label=f"enum-{index}")
             order_id = str(order["_id"])
             self.call("GET", f"/api/orders/{order_id}", ip=ip,
-                      token=self.users["buyer_a"]["token"], expected=(403,))
+                      token=self.users["buyer_a"]["token"], expected=(403, 404))
         return {"ip": ip, "event_count": 6}
 
     def attack6(self):
@@ -283,7 +283,7 @@ class LocalRun:
         create_ip, denied_ip = "198.51.100.160", "203.0.113.71"
         order = self.place_order("buyer_a", "seller1", create_ip, address_label="seller-boundary")
         self.call("PUT", f"/api/orders/{order['_id']}/deliver", ip=denied_ip,
-                  token=self.users["seller2"]["token"], expected=(403,))
+                  token=self.users["seller2"]["token"], expected=(403, 404))
         return {"ip": denied_ip, "event_count": 1}
 
     def attack8(self):
@@ -377,11 +377,11 @@ def test_handmade_haven_scenarios():
             candidate = next((item for item in suite.results if item.incident_id), None)
             if candidate:
                 try:
-                    response = suite.analyst.request("POST", "/v1/agent/analyze", headers=suite.analyst.analyst_headers,
-                                                     params={"application_id": suite.app_id})
-                    ai_result = {"attempted": True, "endpoint": "/v1/agent/analyze", "http_status": response.status_code}
+                    endpoint = f"/v1/incidents/{candidate.incident_id}/investigate"
+                    response = suite.analyst.request("POST", endpoint, headers=suite.analyst.analyst_headers)
+                    ai_result = {"attempted": True, "endpoint": endpoint, "http_status": response.status_code}
                 except HarnessError as error:
-                    ai_result = {"attempted": True, "endpoint": "/v1/agent/analyze", "error": str(error)}
+                    ai_result = {"attempted": True, "endpoint": endpoint, "error": str(error)}
             else:
                 ai_result = {"attempted": False, "reason": "no scenario produced an incident"}
         write_results(

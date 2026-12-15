@@ -24,14 +24,36 @@ export default function LogsPage() {
   const [page, setPage] = useState(1);
   const [selectedLog, setSelectedLog] = useState<LogRecord | null>(null);
   const [copied, setCopied] = useState(false);
-  const { logs, total, isLoading, error, lastUpdated, refresh, setError } = useEventLogs(page, pageSize, filters.event === "ALL" ? undefined : filters.event, filters.application === "ALL" ? undefined : filters.application);
+  const [seenApps, setSeenApps] = useState<string[]>([]);
+  const [seenEvents, setSeenEvents] = useState<Array<{ value: string; label: string }>>([]);
+  const { logs, total, isLoading, error, lastUpdated, refresh, setError } = useEventLogs(
+    page,
+    pageSize,
+    filters.event === "ALL" ? undefined : filters.event,
+    filters.application === "ALL" ? undefined : filters.application
+  );
 
-  const options = useMemo(() => getFilterOptions(logs), [logs]);
+  const currentOptions = useMemo(() => getFilterOptions(logs), [logs]);
+  const applications = useMemo(
+    () => Array.from(new Set([...seenApps, ...currentOptions.applications])).sort(),
+    [seenApps, currentOptions.applications]
+  );
+  const events = useMemo(() => {
+    const merged = new Map<string, string>();
+    for (const item of seenEvents) merged.set(item.value, item.label);
+    for (const item of currentOptions.events) merged.set(item.value, item.label);
+    return Array.from(merged.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([value, label]) => ({ value, label }));
+  }, [seenEvents, currentOptions.events]);
+
   const filteredLogs = useMemo(() => filterLogs(logs, filters), [logs, filters]);
   const pageCount = Math.ceil(total / pageSize);
   const visibleLogs = filteredLogs;
 
   const updateFilters = (nextFilters: LogFilters) => {
+    setSeenApps(applications);
+    setSeenEvents(events);
     setFilters(nextFilters);
     setPage(1);
     setError(null);
@@ -53,8 +75,8 @@ export default function LogsPage() {
 
       <LogsFilters
         filters={filters}
-        applications={options.applications}
-        events={options.events}
+        applications={applications}
+        events={events}
         onChange={updateFilters}
       />
 
@@ -70,10 +92,10 @@ export default function LogsPage() {
         <ErrorState title="Refresh failed; showing the last successful results" message={error} onRetry={refresh} />
       ) : null}
 
-    <LogsPagination
+      <LogsPagination
         page={page}
         pageCount={pageCount}
-      total={total}
+        total={total}
         pageSize={pageSize}
         onPageChange={(nextPage) => setPage(Math.min(Math.max(nextPage, 1), Math.max(pageCount, 1)))}
       />

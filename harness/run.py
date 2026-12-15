@@ -240,13 +240,13 @@ def _direct(args: argparse.Namespace) -> int:
             candidate = next((result for result in results if result.incident_id), None)
             if candidate:
                 try:
+                    endpoint = f"/v1/incidents/{candidate.incident_id}/investigate"
                     response = sentinel.request(
-                        "POST", "/v1/agent/analyze", headers=sentinel.analyst_headers,
-                        params={"application_id": args.app_id},
+                        "POST", endpoint, headers=sentinel.analyst_headers,
                     )
-                    ai_result = {"attempted": True, "endpoint": "/v1/agent/analyze", "http_status": response.status_code}
+                    ai_result = {"attempted": True, "endpoint": endpoint, "http_status": response.status_code}
                 except HarnessError as error:
-                    ai_result = {"attempted": True, "endpoint": "/v1/agent/analyze", "error": str(error)}
+                    ai_result = {"attempted": True, "endpoint": endpoint, "error": str(error)}
             else:
                 ai_result = {"attempted": False, "reason": "no scenario produced an incident"}
         write_results(

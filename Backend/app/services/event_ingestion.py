@@ -17,8 +17,14 @@ def ingest_event(db: Session, event: Event) -> Event:
         history = recent_for_application(db, event.application_id, now - timedelta(minutes=INCIDENT_WINDOW_MINUTES)) if event.event_type in WINDOW_TRIGGER_TYPES else []
         if event.event_type in {"LOGIN_SUCCESS", "PROFILE_UPDATE", "ROLE_CHANGE", "DATA_EXPORT", "ORDER_PLACED"} and event.user_identifier:
             context = {str(item.id): item for item in history}
-            for item in prior_user_events(db, event.application_id, event.user_identifier, event.ip_address, now):
-                context[str(item.id)] = item
+            ips_to_check = {event.ip_address} | {
+                item.ip_address
+                for item in history
+                if item.event_type == "LOGIN_SUCCESS" and item.user_identifier == event.user_identifier and item.ip_address is not None
+            }
+            for ip_to_check in ips_to_check:
+                for item in prior_user_events(db, event.application_id, event.user_identifier, ip_to_check, now):
+                    context[str(item.id)] = item
             history = list(context.values())
         add_event(db, event)
         fired = evaluate_event(event, history)

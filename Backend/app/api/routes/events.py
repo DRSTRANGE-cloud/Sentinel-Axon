@@ -69,3 +69,22 @@ def get_events(
     total = query.count()
     events = query.order_by(Event.created_at.desc()).offset(offset).limit(limit).all()
     return EventListResponse(events=events, total=total)
+
+
+@router.get("/{event_id}", response_model=EventResponse)
+def get_event_by_id(
+    event_id: UUID,
+    db: DbSession,
+    _analyst: Analyst,
+    workspace_id: UUID | None = None,
+    application_id: UUID | None = None,
+):
+    query = db.query(Event).join(Application, Event.application_id == Application.id).filter(Event.id == event_id)
+    if workspace_id:
+        query = query.filter(Application.workspace_id == workspace_id)
+    if application_id:
+        query = query.filter(Event.application_id == application_id)
+    event = query.first()
+    if not event:
+        raise HTTPException(status_code=404, detail="Event not found")
+    return event

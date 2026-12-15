@@ -22,21 +22,30 @@ interface EventsApiResponse {
 }
 
 export async function fetchForensicEvent(eventId?: string): Promise<ForensicEvent | null> {
-  const data = await apiJson<EventsApiResponse>("/v1/events?limit=50", {
+  if (eventId) {
+    const event = await apiJson<BackendEvent>(`/v1/events/${encodeURIComponent(eventId)}`, {
+      headers: { Accept: "application/json" },
+    });
+    if (!event || typeof event.id !== "string") {
+      throw new Error(`GET /v1/events/${eventId} returned an unexpected response shape.`);
+    }
+    return mapEvent(event);
+  }
+  const data = await apiJson<EventsApiResponse>("/v1/events?limit=1", {
     headers: { Accept: "application/json" },
   });
   if (!data || !Array.isArray(data.events)) {
     throw new Error("GET /v1/events returned an unexpected response shape.");
   }
-  const event = eventId ? data.events.find((record) => record.id === eventId) : data.events[0];
+  const event = data.events[0];
   return event ? mapEvent(event) : null;
 }
 
-export async function fetchEntityTimeline(entityType: "user_identifier" | "ip_address", value: string): Promise<ForensicEvent[]> {
+export async function fetchEntityTimeline(entityType: "user_identifier" | "ip_address", value: string): Promise<{ events: ForensicEvent[]; total: number }> {
   const query = new URLSearchParams({ [entityType]: value, limit: "200", offset: "0" });
   const data = await apiJson<EventsApiResponse>(`/v1/events?${query}`, { headers: { Accept: "application/json" } });
   if (!data || !Array.isArray(data.events)) throw new Error("GET /v1/events returned an unexpected response shape.");
-  return data.events.map(mapEvent).reverse();
+  return { events: data.events.map(mapEvent).reverse(), total: data.total };
 }
 
 function mapEvent(event: BackendEvent): ForensicEvent {

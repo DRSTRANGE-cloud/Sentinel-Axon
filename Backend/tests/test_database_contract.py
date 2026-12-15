@@ -296,3 +296,35 @@ def test_report_renders_without_and_with_ai_rows(client, db):
     db.add(AgentOutput(incident_id=incident.id, run_id=uuid4(), stage="response_recommendation", status="succeeded", output={"recommendations": []}, event_watermark=incident.last_event_at))
     db.commit()
     assert build_incident_report_pdf(db, incident).startswith(b"%PDF-1.4")
+
+
+def test_workspace_isolation_blocks_cross_tenant_reads_and_revoked_keys(client, db):
+    app_a, key_a = _application(db, "Tenant A")
+    app_b, _ = _application(db, "Tenant B")
+    db.flush()
+
+    for _ in range(15):
+        res = _post_failed_login(client, key_a, app_a.id, user="tenant-a-user")
+        assert res.status_code == 201
+    event_id = res.json()["id"]
+    incident = db.query(Incident).filter(Incident.application_id == app_a.id).one()
+    headers = {"Authorization": "Bearer test-analyst"}
+
+    # Authorized workspace succeeds.
+    assert client.get(f"/v1/incidents/{incident.id}?workspace_id={app_a.workspace_id}", headers=headers).status_code == 200
+    assert client.get(f"/v1/events/{event_id}?workspace_id={app_a.workspace_id}", headers=headers).status_code == 200
+    assert client.get(f"/v1/applications/{app_a.id}?workspace_id={app_a.workspace_id}", headers=headers).status_code == 200
+
+    # Cross-workspace UUID queries must return 404 across all resource endpoints.
+    assert client.get(f"/v1/incidents/{incident.id}?workspace_id={app_b.workspace_id}", headers=headers).status_code == 404
+    assert client.patch(f"/v1/incidents/{incident.id}?workspace_id={app_b.workspace_id}", headers=headers, json={"status": "resolved"}).status_code == 404
+    assert client.post(f"/v1/incidents/{incident.id}/report?workspace_id={app_b.workspace_id}", headers=headers).status_code == 404
+    assert client.post(f"/v1/incidents/{incident.id}/investigate?workspace_id={app_b.workspace_id}", headers=headers).status_code == 404
+    assert client.get(f"/v1/incidents/{incident.id}/investigation?workspace_id={app_b.workspace_id}", headers=headers).status_code == 404
+    assert client.get(f"/v1/events/{event_id}?workspace_id={app_b.workspace_id}", headers=headers).status_code == 404
+    assert client.get(f"/v1/applications/{app_a.id}?workspace_id={app_b.workspace_id}", headers=headers).status_code == 404
+
+    # Revoking application key rejects future events with 401.
+    revoke = client.post(f"/v1/applications/{app_a.id}/revoke-key", headers={"X-Admin-Token": "test-admin"})
+    assert revoke.status_code == 200 and revoke.json()["revoked_at"] is not None
+    assert _post_failed_login(client, key_a, app_a.id, user="tenant-a-user").status_code == 401

@@ -175,6 +175,22 @@ def test_w8_does_not_use_anomalous_login_outside_its_window(monkeypatch):
     assert fired(order, [*failures, login]) == {"W8": 15}
 
 
+def test_w4_long_prior_history_still_marks_anomalous_login_for_w5_and_w8(monkeypatch):
+    monkeypatch.setattr(risk_engine, "get_settings", lambda: Settings(cod_high_value_threshold=5000))
+    old_register = event("REGISTER", second=-7200, ip="192.0.2.1")
+    new_ip_login = event("LOGIN_SUCCESS", second=-120, ip="192.0.2.99")
+    assert fired(new_ip_login, [old_register]) == {"W4": 10}
+    profile = event("PROFILE_UPDATE", second=-60, ip="192.0.2.99", metadata={"changed_fields": ["password"]})
+    assert fired(profile, [old_register, new_ip_login]) == {"S5": 10, "W5": 25}
+    cod_order = event("ORDER_PLACED", second=0, ip="192.0.2.99", metadata={
+        "payment_method": "COD", "first_order": True, "new_shipping_address": False, "items_total_server": 5000,
+    })
+    assert fired(cod_order, [old_register, new_ip_login]) == {"W8": 30}
+    assert fired(event("ORDER_PLACED", second=0, user=None, ip="192.0.2.99", metadata={
+        "payment_method": "COD", "first_order": True, "new_shipping_address": False, "items_total_server": 5000,
+    }), [event("LOGIN_SUCCESS", second=-60, user=None, ip="192.0.2.99")]) == {"W8": 15}
+
+
 @pytest.mark.parametrize("case,expected", [
     ("w1_below", {}), ("w1_at_threshold", {"W1": 25}),
     ("w2_below", {}), ("w2_at_threshold", {"W2": 35}),
