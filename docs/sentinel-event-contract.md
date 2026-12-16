@@ -70,7 +70,7 @@ Every other event scores 0 on its own (LOGIN_SUCCESS, LOGOUT, REGISTER, PAYMENT_
 | W1 | >= 5 LOGIN_FAILED from one IP or for one user within 5 min (>= 15: 40 instead of 25) | 25 / 40 |
 | W2 | LOGIN_FAILED for >= 5 distinct identifiers from one IP within 10 min | 35 |
 | W3 | LOGIN_SUCCESS preceded by >= 5 LOGIN_FAILED for that user or from that IP within 10 min | 30 |
-| W4 | LOGIN_SUCCESS from an IP never seen for that user in this application (needs at least one earlier event for the user) | 10 |
+| W4 | LOGIN_SUCCESS from an IP with no earlier LOGIN_SUCCESS for that user in this application (needs at least one earlier LOGIN_SUCCESS; failed attempts never make an IP known) | 10 |
 | W5 | S5 within 15 min after an anomalous login of the same user | 25 |
 | W6 | S6 by a user with an anomalous login in the prior 30 min | 20 |
 | W7 | DATA_EXPORT by a user with an anomalous login or W6 in the prior 30 min | 25 |
@@ -81,6 +81,7 @@ Every other event scores 0 on its own (LOGIN_SUCCESS, LOGOUT, REGISTER, PAYMENT_
 Implement everything except S2, W8 and W10 first; those three are last.
 
 **Incident score** = min(100, sum of points of each distinct fired rule id in the incident). Counting a rule once stops 30 failed logins from inflating the score.
+Rule firings accumulate: when a new event pushes a subject over the threshold, the incident's breakdown includes every rule that fired for that subject inside the incident window, including firings from earlier events that were individually below the threshold. Otherwise a slow multi-step attack never reaches the threshold.
 **Severity**: 0-30 LOW, 31-60 MEDIUM, 61-80 HIGH, 81-100 CRITICAL.
 **Incident threshold**: score >= 40 (`INCIDENT_MIN_SCORE`). Below it events are stored and scored but no incident exists.
 **One open incident per application and subject.** The subject is the primary actor: the user identifier for user-keyed rules, the source IP for IP-keyed rules; when both fire on the same events, they merge into the user's incident. Events within 60 min of the incident's last event join it; otherwise a new incident opens. Document the merge behavior you implement.
