@@ -1,3 +1,5 @@
+<div align="center">
+
 # 🛡️ Sentinel-Axon AI
 
 **Agentic threat investigation for modern security teams.**
@@ -11,6 +13,8 @@ Turn fragmented security telemetry into correlated, risk-scored, evidence-backed
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Neon-4169E1?logo=postgresql&logoColor=white)
 
 [Overview](#overview) · [Features](#key-features) · [Architecture](#architecture) · [User Guide](#user-guide) · [Detection Rules](#detection-rules) · [Getting Started](#getting-started) · [API](#api-reference)
+
+</div>
 
 ---
 
