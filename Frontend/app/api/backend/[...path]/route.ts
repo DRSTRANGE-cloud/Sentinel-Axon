@@ -5,6 +5,7 @@ import { dashboardAuthMode } from "@/lib/dashboard-auth";
 const GET_EXACT = new Set(["v1/events", "v1/incidents", "v1/workspaces", "v1/applications", "v1/auth/check", "v1/health", "v1/ready"]);
 const UUID = "[0-9a-fA-F-]{36}";
 const UNSCOPED_PATHS = new Set(["v1/workspaces", "v1/auth/check", "v1/health", "v1/ready"]);
+const LAB_UNSCOPED = /^v1\/lab\/(catalog|simulate|ablation)$/;
 
 function allowed(method: string, path: string) {
   if (method === "GET") {
@@ -12,10 +13,18 @@ function allowed(method: string, path: string) {
       GET_EXACT.has(path) ||
       new RegExp(`^v1/(incidents|applications|events)/${UUID}$`).test(path) ||
       new RegExp(`^v1/incidents/${UUID}/investigation$`).test(path) ||
-      /^v1\/stats\/[a-zA-Z0-9/_-]+$/.test(path)
+      /^v1\/stats\/[a-zA-Z0-9/_-]+$/.test(path) ||
+      path === "v1/lab/catalog" ||
+      path === "v1/lab/ablation"
     );
   }
-  if (method === "POST") return new RegExp(`^v1/incidents/${UUID}/(investigate|report)$`).test(path);
+  if (method === "POST") {
+    return (
+      new RegExp(`^v1/incidents/${UUID}/(investigate|report)$`).test(path) ||
+      path === "v1/lab/simulate" ||
+      new RegExp(`^v1/lab/incidents/${UUID}/replay$`).test(path)
+    );
+  }
   if (method === "PATCH") return new RegExp(`^v1/incidents/${UUID}$`).test(path);
   return false;
 }
@@ -69,7 +78,7 @@ async function forward(request: NextRequest, context: { params: Promise<{ path: 
   request.nextUrl.searchParams.forEach((value, key) => target.searchParams.append(key, value));
 
   let resolvedDefault: WorkspaceOption | null = null;
-  if (!UNSCOPED_PATHS.has(path)) {
+  if (!UNSCOPED_PATHS.has(path) && !LAB_UNSCOPED.test(path)) {
     const cookieWorkspace = jar.get("sentinel_workspace")?.value;
     const requestedWorkspace = target.searchParams.get("workspace_id");
     if (cookieWorkspace && new RegExp(`^${UUID}$`).test(cookieWorkspace)) {

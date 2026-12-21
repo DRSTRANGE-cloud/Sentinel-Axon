@@ -1,4 +1,5 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Mapping
 
 
 @dataclass(frozen=True)
@@ -51,3 +52,38 @@ S8_LARGE_EXPORT_POINTS = 25
 ORDER_TOTAL_TOLERANCE = 0.01
 INCIDENT_SCORE_CAP = 100
 SEVERITY_BANDS = ((30, "LOW"), (60, "MEDIUM"), (80, "HIGH"), (100, "CRITICAL"))
+
+
+@dataclass(frozen=True)
+class RuleConfig:
+    """Every tunable value the engine reads, gathered in one immutable object.
+
+    Production always uses DEFAULT_CONFIG, which is built from the module constants above, so
+    behavior is unchanged. The Detection Lab passes modified copies to evaluate rules in a sandbox.
+    """
+
+    single: Mapping[str, Rule]
+    window: Mapping[str, Rule]
+    w1_escalation_count: int
+    w1_escalation_points: int
+    w9_ownership_points: int
+    w8_anomalous_points: int
+    s8_large_export_count: int
+    s8_large_export_points: int
+    order_total_tolerance: float
+    cod_high_value_threshold: float | None = None  # None means: use the deployment setting
+    incident_min_score: int | None = None  # None means: use the deployment setting
+    disabled_rules: frozenset[str] = field(default_factory=frozenset)  # contribute no points
+
+
+DEFAULT_CONFIG = RuleConfig(
+    single=SINGLE_RULES,
+    window=WINDOW_RULES,
+    w1_escalation_count=W1_ESCALATION_COUNT,
+    w1_escalation_points=W1_ESCALATION_POINTS,
+    w9_ownership_points=W9_OWNERSHIP_POINTS,
+    w8_anomalous_points=W8_ANOMALOUS_POINTS,
+    s8_large_export_count=S8_LARGE_EXPORT_COUNT,
+    s8_large_export_points=S8_LARGE_EXPORT_POINTS,
+    order_total_tolerance=ORDER_TOTAL_TOLERANCE,
+)

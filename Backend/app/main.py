@@ -13,6 +13,7 @@ from app.api.routes.investigations import router as investigations_router
 from app.api.routes.workspaces import router as workspaces_router
 from app.api.routes.stats import router as stats_router
 from app.api.routes.auth import router as auth_router
+from app.api.routes.lab import router as lab_router
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +41,7 @@ app.include_router(investigations_router)
 app.include_router(workspaces_router)
 app.include_router(stats_router)
 app.include_router(auth_router)
+app.include_router(lab_router)
 
 
 @app.get("/v1/health")
