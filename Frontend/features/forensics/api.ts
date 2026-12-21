@@ -41,11 +41,19 @@ export async function fetchForensicEvent(eventId?: string): Promise<ForensicEven
   return event ? mapEvent(event) : null;
 }
 
-export async function fetchEntityTimeline(entityType: "user_identifier" | "ip_address", value: string): Promise<{ events: ForensicEvent[]; total: number }> {
-  const query = new URLSearchParams({ [entityType]: value, limit: "200", offset: "0" });
+export async function fetchEntityTimeline(
+  entityType: "user_identifier" | "ip_address",
+  value: string,
+  options: { limit?: number; offset?: number; order?: "asc" | "desc" } = {}
+): Promise<{ events: ForensicEvent[]; total: number }> {
+  const limit = options.limit ?? 200;
+  const offset = options.offset ?? 0;
+  const order = options.order ?? "asc";
+  const query = new URLSearchParams({ [entityType]: value, limit: String(limit), offset: String(offset) });
   const data = await apiJson<EventsApiResponse>(`/v1/events?${query}`, { headers: { Accept: "application/json" } });
   if (!data || !Array.isArray(data.events)) throw new Error("GET /v1/events returned an unexpected response shape.");
-  return { events: data.events.map(mapEvent).reverse(), total: data.total };
+  const mapped = data.events.map(mapEvent);
+  return { events: order === "asc" ? mapped.reverse() : mapped, total: data.total };
 }
 
 function mapEvent(event: BackendEvent): ForensicEvent {

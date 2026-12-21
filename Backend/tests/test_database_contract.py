@@ -263,19 +263,119 @@ def test_stage_c_stops_after_stage_b_failure(client, db, monkeypatch):
     assert incident.ai_summary in {None, ""}
 
 
+def test_stage_a_object_anomaly_is_repaired_to_strings_and_pipeline_succeeds(client, db, monkeypatch):
+    from app.ai import pipeline
+    incident, event = _investigable_incident(db, "anomaly repair test")
+    calls = []
+    outputs = iter([
+        {"signals": [], "anomalies": [{"description": "burst failures", "event_ids": [str(event.id)], "users": ["ai-user"], "ips": ["192.0.2.100"]}]},
+        {"signals": [{"description": "burst failures", "event_ids": [str(event.id)], "users": ["ai-user"], "ips": ["192.0.2.100"]}], "anomalies": ["Repeated login failures"]},
+        {"hypothesis": "Likely brute force", "threat_supported": True, "confidence": "medium", "evidence_strength": "moderate", "missing_evidence": [], "mitre": [], "narrative": "Multiple failures detected."},
+        {"recommendations": []},
+    ])
+    def complete(system, prompt):
+        calls.append(prompt)
+        return _provider_response(json.dumps(next(outputs)))
+    monkeypatch.setattr(pipeline, "SessionLocal", lambda: sessionmaker(bind=db.get_bind())())
+    monkeypatch.setattr(pipeline, "complete", complete)
+    run_id = uuid4()
+    pipeline.run_investigation(run_id, incident.id)
+    assert len(calls) == 4  # Stage A initial + Stage A repair + Stage B + Stage C
+    assert "plain text strings only, never objects" in calls[1]
+    assert "anomalies.0" in calls[1]
+    rows = {row.stage: row for row in db.query(AgentOutput).filter_by(incident_id=incident.id, run_id=run_id).all()}
+    assert {stage: row.status for stage, row in rows.items()} == {
+        "log_analysis": "succeeded",
+        "threat_investigation": "succeeded",
+        "response_recommendation": "succeeded",
+    }
+    assert rows["log_analysis"].output["anomalies"] == ["Repeated login failures"]
+
+
+
 def test_provider_failure_is_persisted_as_failed_stage(client, db, monkeypatch):
     from app.ai import pipeline
     from app.ai.provider import ProviderError
     incident, _ = _investigable_incident(db, "provider failure test")
     monkeypatch.setattr(pipeline, "SessionLocal", lambda: sessionmaker(bind=db.get_bind())())
     def fail(*_args):
-        raise ProviderError("Groq request failed (429)", latency_ms=34, model="mock-model")
+        raise ProviderError("Groq request failed (429)", latency_ms=34, model="mock-model", status_code=429)
     monkeypatch.setattr(pipeline, "complete", fail)
     run_id = uuid4()
     pipeline.run_investigation(run_id, incident.id)
     row = db.query(AgentOutput).filter_by(incident_id=incident.id, run_id=run_id).one()
-    assert row.status == "failed" and "429" in row.error
+    assert row.status == "failed" and row.error == "AI provider is rate limited. Retry in a minute."
     assert row.model == "mock-model" and row.latency_ms == 34 and row.usage == {}
+
+
+def test_prepare_run_reuses_consecutive_succeeded_stages_unless_forced(client, db, monkeypatch):
+    from app.ai import pipeline
+    incident, event = _investigable_incident(db, "reuse test")
+    stage_a_out = {"signals": [{"description": "s", "event_ids": [str(event.id)], "users": ["ai-user"], "ips": ["192.0.2.100"]}], "anomalies": []}
+    stage_b_out = {"hypothesis": "h", "threat_supported": True, "confidence": "high", "evidence_strength": "strong", "missing_evidence": [], "mitre": [], "narrative": "Saved narrative."}
+    wm = pipeline.watermark_for(incident)
+    prev_run = uuid4()
+    now = datetime.utcnow()
+    db.add_all([
+        AgentOutput(incident_id=incident.id, run_id=prev_run, stage="log_analysis", status="succeeded", output=stage_a_out, event_watermark=wm, started_at=now - timedelta(seconds=10), finished_at=now - timedelta(seconds=9), model="m", latency_ms=10, usage={"total_tokens": 5}),
+        AgentOutput(incident_id=incident.id, run_id=prev_run, stage="threat_investigation", status="succeeded", output=stage_b_out, event_watermark=wm, started_at=now - timedelta(seconds=8), finished_at=now - timedelta(seconds=7), model="m", latency_ms=11, usage={"total_tokens": 6}),
+        AgentOutput(incident_id=incident.id, run_id=prev_run, stage="response_recommendation", status="failed", error="err", event_watermark=wm, started_at=now - timedelta(seconds=6), finished_at=now - timedelta(seconds=5)),
+    ])
+    db.commit()
+
+    calls = []
+    monkeypatch.setattr(pipeline, "SessionLocal", lambda: sessionmaker(bind=db.get_bind())())
+    def only_stage_c(_system, _prompt):
+        calls.append("c")
+        return _provider_response(json.dumps({"recommendations": []}))
+    monkeypatch.setattr(pipeline, "complete", only_stage_c)
+
+    new_run = uuid4()
+    assert pipeline.prepare_run(db, incident, new_run, force=False) is True
+    pipeline.run_investigation(new_run, incident.id)
+    assert len(calls) == 1
+    rows = {row.stage: row for row in db.query(AgentOutput).filter_by(run_id=new_run).all()}
+    assert set(rows) == set(pipeline.STAGES)
+    assert all(r.status == "succeeded" for r in rows.values())
+    db.refresh(incident)
+    assert incident.ai_summary == "Saved narrative."
+
+    # force=True must not reuse any stage
+    forced_run = uuid4()
+    assert pipeline.prepare_run(db, incident, forced_run, force=True) is True
+    forced_rows = db.query(AgentOutput).filter_by(run_id=forced_run).all()
+    assert len(forced_rows) == 1 and forced_rows[0].stage == "log_analysis" and forced_rows[0].status == "running"
+
+
+def test_ist_overview_stats_buckets_and_boundaries(client, db, monkeypatch):
+    from app.repositories import stats_repository
+    app_ist, _ = _application(db, "IST Stats")
+    empty_stats = stats_repository.overview_stats(db, workspace_id=app_ist.workspace_id)
+    assert len(empty_stats["events_per_hour"]) == 24
+    assert all(item["count"] == 0 for item in empty_stats["events_per_hour"])
+
+    # 2026-12-21 06:00 UTC = 11:30 IST -> current IST hour is 11:00 IST (05:30 UTC)
+    fixed_now = datetime(2026, 12, 21, 6, 0, 0)
+    monkeypatch.setattr(stats_repository, "_utc_now_naive", lambda: fixed_now)
+
+    # 10:29 IST = 04:59 UTC (previous bucket 09:30-10:30? No: 10:00-11:00 IST = 04:30-05:30 UTC)
+    # 09:59 IST = 04:29 UTC -> bucket 09:00 IST (03:30 UTC)
+    # 10:00 IST = 04:30 UTC -> bucket 10:00 IST (04:30 UTC)
+    db.add_all([
+        Event(application_id=app_ist.id, event_type="LOGIN_SUCCESS", created_at=datetime(2026, 12, 21, 4, 29, 59), event_metadata={}, risk_points=0),
+        Event(application_id=app_ist.id, event_type="LOGIN_SUCCESS", created_at=datetime(2026, 12, 21, 4, 30, 0), event_metadata={}, risk_points=0),
+        Event(application_id=app_ist.id, event_type="LOGIN_SUCCESS", created_at=datetime(2026, 12, 21, 5, 29, 0), event_metadata={}, risk_points=0),
+        Event(application_id=app_ist.id, event_type="LOGIN_SUCCESS", created_at=datetime(2026, 12, 21, 5, 30, 0), event_metadata={}, risk_points=0),
+    ])
+    db.commit()
+
+    result = stats_repository.overview_stats(db, workspace_id=app_ist.workspace_id)
+    buckets = {item["hour"]: item["count"] for item in result["events_per_hour"]}
+    assert len(result["events_per_hour"]) == 24
+    assert buckets["2026-12-21T03:30:00+00:00"] == 1
+    assert buckets["2026-12-21T04:30:00+00:00"] == 2
+    assert buckets["2026-12-21T05:30:00+00:00"] == 1
+    assert result["events_per_hour"][-1]["hour"] == "2026-12-21T05:30:00+00:00"
 
 
 def test_running_duplicate_and_stale_stage_sweep(client, db):
@@ -328,3 +428,77 @@ def test_workspace_isolation_blocks_cross_tenant_reads_and_revoked_keys(client, 
     revoke = client.post(f"/v1/applications/{app_a.id}/revoke-key", headers={"X-Admin-Token": "test-admin"})
     assert revoke.status_code == 200 and revoke.json()["revoked_at"] is not None
     assert _post_failed_login(client, key_a, app_a.id, user="tenant-a-user").status_code == 401
+
+
+def test_event_ingestion_normalizes_mapped_ipv4_and_rejects_malformed_ip_safely(client, db):
+    app, key = _application(db, "IP Normalization App")
+    db.flush()
+    auth = {"Authorization": f"Bearer {key}"}
+
+    mapped = client.post(
+        "/v1/events",
+        json={"application_id": str(app.id), "event_type": "LOGIN_SUCCESS", "user_identifier": "ip-u1", "ip_address": "::ffff:203.0.113.42", "metadata": {}},
+        headers=auth,
+    )
+    assert mapped.status_code == 201 and mapped.json()["ip_address"] == "203.0.113.42"
+
+    loopback = client.post(
+        "/v1/events",
+        json={"application_id": str(app.id), "event_type": "LOGOUT", "user_identifier": "ip-u1", "ip_address": "::1", "metadata": {}},
+        headers=auth,
+    )
+    assert loopback.status_code == 201 and loopback.json()["ip_address"] == "::1"
+
+    malformed = client.post(
+        "/v1/events",
+        json={"application_id": str(app.id), "event_type": "LOGIN_SUCCESS", "user_identifier": "ip-u2", "ip_address": "not-an-ip", "metadata": {}},
+        headers=auth,
+    )
+    assert malformed.status_code == 201 and malformed.json()["ip_address"] is None
+
+    bad_filter = client.get("/v1/events?ip_address=not-an-ip", headers={"Authorization": "Bearer test-analyst"})
+    assert bad_filter.status_code == 200 and bad_filter.json() == {"events": [], "total": 0}
+
+
+def test_retry_from_failed_stage_c_reuses_a_and_b_and_report_uses_latest_run(client, db, monkeypatch):
+    from app.ai import pipeline
+    from app.services.incident_report import build_incident_report_pdf
+
+    incident, event = _investigable_incident(db, "stage c retry test")
+    monkeypatch.setattr(pipeline, "SessionLocal", lambda: sessionmaker(bind=db.get_bind())())
+
+    # First run: A and B succeed, C fails validation twice.
+    run1 = uuid4()
+    outputs1 = iter([
+        json.dumps({"signals": [{"description": "failed login", "event_ids": [str(event.id)], "users": ["ai-user"], "ips": ["192.0.2.100"]}], "anomalies": ["Burst"]}),
+        json.dumps({"hypothesis": "Brute force", "threat_supported": True, "confidence": "medium", "evidence_strength": "moderate", "missing_evidence": [], "mitre": [], "narrative": "Multiple failures."}),
+        json.dumps({"recommendations": "not-a-list"}),
+        json.dumps({"recommendations": "still-not-a-list"}),
+    ])
+    monkeypatch.setattr(pipeline, "complete", lambda system, prompt: _provider_response(next(outputs1)))
+    pipeline.run_investigation(run1, incident.id)
+    r1 = {row.stage: row.status for row in db.query(AgentOutput).filter_by(incident_id=incident.id, run_id=run1).all()}
+    assert r1 == {"log_analysis": "succeeded", "threat_investigation": "succeeded", "response_recommendation": "failed"}
+
+    # Second run via prepare_run(force=False): reuses A and B, invokes provider only once for C.
+    run2 = uuid4()
+    assert pipeline.prepare_run(db, incident, run2, force=False) is True
+    calls = []
+    def complete_c(system, prompt):
+        calls.append(prompt)
+        return _provider_response(json.dumps({
+            "recommendations": [{"action": "Enable rate limiting", "priority": "immediate", "rationale": "Slows brute force", "related_rule_ids": ["S1"]}]
+        }))
+    monkeypatch.setattr(pipeline, "complete", complete_c)
+    pipeline.run_investigation(run2, incident.id)
+    assert len(calls) == 1
+    r2 = {row.stage: row.status for row in db.query(AgentOutput).filter_by(incident_id=incident.id, run_id=run2).all()}
+    assert r2 == {"log_analysis": "succeeded", "threat_investigation": "succeeded", "response_recommendation": "succeeded"}
+
+    # Report PDF must reflect latest run (no stale failed status).
+    pdf = build_incident_report_pdf(db, incident)
+    assert pdf.startswith(b"%PDF")
+    assert b"Stage status: failed" not in pdf
+    assert b"Enable rate limiting" in pdf
+
+

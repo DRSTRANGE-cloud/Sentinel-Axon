@@ -1,13 +1,15 @@
-import type { LogLevel, LogRecord } from "./types";
+import type { LogRecord } from "./types";
 import { formatIstTimestamp } from "@/lib/time";
 import { apiJson } from "@/lib/api-client";
+import { resolveAppName } from "@/features/applications/hooks";
+import { deriveLevel, describeEvent, readableEventType, userLabel } from "./format";
 
-interface EventsApiResponse {
+export interface EventsApiResponse {
   events: BackendEvent[];
   total: number;
 }
 
-interface BackendEvent {
+export interface BackendEvent {
   id: string;
   application_id?: string | null;
   event_type?: string | null;
@@ -21,14 +23,29 @@ interface BackendEvent {
   risk_points?: number | null;
 }
 
-export async function fetchEventLogs(limit = 50, offset = 0, eventType?: string, applicationId?: string): Promise<{ logs: LogRecord[]; total: number }> {
+export interface FetchEventsParams {
+  limit?: number;
+  offset?: number;
+  eventType?: string;
+  applicationId?: string;
+  userIdentifier?: string;
+  ipAddress?: string;
+}
+
+export async function fetchEventLogs(
+  limit = 50,
+  offset = 0,
+  eventType?: string,
+  applicationId?: string,
+  userIdentifier?: string,
+  appNames: Map<string, string> = new Map()
+): Promise<{ logs: LogRecord[]; total: number }> {
   const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
   if (eventType) query.set("event_type", eventType);
   if (applicationId) query.set("application_id", applicationId);
+  if (userIdentifier) query.set("user_identifier", userIdentifier);
   const data = await apiJson<EventsApiResponse>(`/v1/events?${query}`, {
-    headers: {
-      Accept: "application/json",
-    },
+    headers: { Accept: "application/json" },
   });
 
   if (!data || !Array.isArray(data.events)) {
@@ -38,23 +55,47 @@ export async function fetchEventLogs(limit = 50, offset = 0, eventType?: string,
     throw new Error("GET /v1/events returned an event without a valid ID.");
   }
 
-  return { logs: data.events.map(mapEventToLogRecord), total: data.total };
+  return {
+    logs: data.events.map((event) => mapEventToLogRecord(event, appNames)),
+    total: data.total,
+  };
 }
 
-function mapEventToLogRecord(event: BackendEvent): LogRecord {
-  const metadata = event.event_metadata ?? {};
+export async function fetchUserRecentEvents(userIdentifier: string, limit = 8): Promise<BackendEvent[]> {
+  const query = new URLSearchParams({ user_identifier: userIdentifier, limit: String(limit), offset: "0" });
+  const data = await apiJson<EventsApiResponse>(`/v1/events?${query}`, {
+    headers: { Accept: "application/json" },
+  });
+  return Array.isArray(data?.events) ? data.events : [];
+}
+
+export function mapEventToLogRecord(event: BackendEvent, appNames: Map<string, string> = new Map()): LogRecord {
+  const metadata = event.event_metadata && typeof event.event_metadata === "object" && !Array.isArray(event.event_metadata)
+    ? event.event_metadata
+    : {};
   const eventType = event.event_type || "Unknown";
+  const applicationId = event.application_id || "";
+  const applicationName = resolveAppName(applicationId, appNames);
+  const { sentence, details } = describeEvent(event);
+  const label = userLabel(event);
 
   return {
     id: event.id,
     timestamp: event.created_at ? formatIstTimestamp(event.created_at) : "Unknown",
-    level: getLevel(metadata),
+    createdAtRaw: event.created_at ?? null,
+    level: deriveLevel(event),
+    riskPoints: typeof event.risk_points === "number" ? event.risk_points : 0,
+    userId: event.user_identifier ?? null,
+    userLabel: label,
     source: event.ip_address ?? event.user_identifier ?? "Unknown",
-    application: event.application_id || "Unknown",
+    applicationId,
+    applicationName,
+    application: applicationName,
+    ip: event.ip_address ?? null,
     event: readableEventType(eventType),
     eventType,
-    message: buildEventMessage(event),
-    relatedForensicsId: event.id,
+    sentence,
+    details,
     raw: {
       ...metadata,
       id: event.id,
@@ -69,30 +110,4 @@ function mapEventToLogRecord(event: BackendEvent): LogRecord {
       risk_points: event.risk_points,
     },
   };
-}
-
-function readableEventType(value: string): string {
-  return value.toLowerCase().split("_").map((part) => part ? part[0].toUpperCase() + part.slice(1) : part).join(" ");
-}
-
-function getLevel(metadata: Record<string, unknown>): LogLevel {
-  const rawLevel = metadata.level ?? metadata.severity;
-
-  if (typeof rawLevel !== "string") {
-    return "UNKNOWN";
-  }
-
-  const normalized = rawLevel.toUpperCase();
-  const levels: LogLevel[] = ["DEBUG", "INFO", "WARN", "ERROR", "CRITICAL"];
-
-  return levels.includes(normalized as LogLevel) ? (normalized as LogLevel) : "UNKNOWN";
-}
-
-function buildEventMessage(event: BackendEvent) {
-  const eventType = event.event_type || "Unknown";
-  const actor = event.user_identifier ? ` for ${event.user_identifier}` : "";
-  const origin = event.ip_address ? ` from ${event.ip_address}` : "";
-  const device = event.device_name ? ` on ${event.device_name}` : "";
-
-  return `${eventType}${actor}${origin}${device}`.trim();
 }

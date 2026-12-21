@@ -1,2 +1,2 @@
-export { fetchLatestIncident, generateIncidentReport } from "./api";
+export { generateIncidentReport } from "./api";
 export type { IncidentSummary } from "./api";

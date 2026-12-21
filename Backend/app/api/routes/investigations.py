@@ -4,7 +4,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.ai.pipeline import STAGES, run_investigation
+from app.ai.pipeline import STAGES, prepare_run, run_investigation, watermark_for
 from app.core.deps import Analyst, DbSession
 from app.models.agent_output import AgentOutput
 from app.repositories.incident_repository import get_incident
@@ -28,19 +28,29 @@ def investigate(
     incident = get_incident(db, incident_id, workspace_id=workspace_id)
     if incident is None:
         raise HTTPException(status_code=404, detail="Incident not found")
+    current_watermark = watermark_for(incident)
     rows = _latest_runs(db, incident_id)
     run_ids = list(dict.fromkeys(row.run_id for row in rows))
-    for run_id in run_ids:
-        run_rows = [row for row in rows if row.run_id == run_id]
+    for existing_run_id in run_ids:
+        run_rows = [row for row in rows if row.run_id == existing_run_id]
         if run_rows and any(row.status == "running" for row in run_rows):
-            return {"run_id": str(run_id), "status": "running"}
-    for run_id in run_ids:
-        run_rows = [row for row in rows if row.run_id == run_id]
-        if run_rows and {row.stage for row in run_rows} == set(STAGES) and all(row.status == "succeeded" for row in run_rows) and incident.last_event_at and run_rows[0].event_watermark == incident.last_event_at and not force:
-            return {"run_id": str(run_id), "status": "succeeded"}
+            return {"run_id": str(existing_run_id), "status": "running"}
+    for existing_run_id in run_ids:
+        run_rows = [row for row in rows if row.run_id == existing_run_id]
+        if (
+            run_rows
+            and {row.stage for row in run_rows} == set(STAGES)
+            and all(row.status == "succeeded" for row in run_rows)
+            and run_rows[0].event_watermark == current_watermark
+            and not force
+        ):
+            return {"run_id": str(existing_run_id), "status": "succeeded"}
     run_id = uuid4()
-    background.add_task(run_investigation, run_id, incident_id)
-    return {"run_id": str(run_id), "status": "running"}
+    should_run = prepare_run(db, incident, run_id, force)
+    if should_run:
+        background.add_task(run_investigation, run_id, incident_id)
+        return {"run_id": str(run_id), "status": "running"}
+    return {"run_id": str(run_id), "status": "succeeded"}
 
 
 @router.get("/{incident_id}/investigation")

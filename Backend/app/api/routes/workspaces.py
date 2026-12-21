@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException
 from app.core.deps import Admin, Analyst, DbSession
 from app.repositories.workspace_repository import list_workspaces as query_workspaces
 from app.repositories.user_repository import user_exists
-from app.schemas.application import ApplicationCreate, ApplicationResponse, WorkspaceApplicationCreate, WorkspaceCreate, WorkspaceRead
+from app.schemas.application import ApplicationResponse, WorkspaceApplicationCreate, WorkspaceCreate, WorkspaceRead
 from app.services.onboarding import create_application, create_workspace
 
 router = APIRouter(prefix="/v1", tags=["Workspaces"])

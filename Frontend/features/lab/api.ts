@@ -1,9 +1,9 @@
-import { apiJson } from "@/lib/api-client";
+import { apiJson, type ApiRequestInit } from "@/lib/api-client";
 import type { AblationRow, Catalog, OverridesPayload, ReplayResponse, SimulateResponse } from "./types";
 
 const json = { "Content-Type": "application/json" };
 
-export const getCatalog = () => apiJson<Catalog>("/v1/lab/catalog");
+export const getCatalog = (init?: ApiRequestInit) => apiJson<Catalog>("/v1/lab/catalog", init);
 
 export const simulate = (overrides: OverridesPayload | null, signal?: AbortSignal) =>
   apiJson<SimulateResponse>("/v1/lab/simulate", {
@@ -16,7 +16,7 @@ export const simulate = (overrides: OverridesPayload | null, signal?: AbortSigna
 export const getAblation = () => apiJson<{ rows: AblationRow[] }>("/v1/lab/ablation");
 
 export const replayIncident = (incidentId: string, overrides: OverridesPayload | null) =>
-  apiJson<ReplayResponse>(`/v1/lab/incidents/${incidentId}/replay`, {
+  apiJson<ReplayResponse>(`/v1/lab/incidents/${encodeURIComponent(incidentId)}/replay`, {
     method: "POST",
     headers: json,
     body: JSON.stringify(overrides ? { overrides } : {}),
@@ -24,9 +24,14 @@ export const replayIncident = (incidentId: string, overrides: OverridesPayload |
 
 export interface IncidentOption {
   id: string;
+  application_id?: string;
   title: string;
   severity: string;
   risk_score: number;
 }
 
-export const listIncidents = () => apiJson<{ incidents: IncidentOption[] }>("/v1/incidents?limit=25");
+export const listIncidents = (applicationId?: string, init?: ApiRequestInit) => {
+  const query = new URLSearchParams({ limit: "25" });
+  if (applicationId) query.set("application_id", applicationId);
+  return apiJson<{ incidents: IncidentOption[] }>(`/v1/incidents?${query.toString()}`, init);
+};

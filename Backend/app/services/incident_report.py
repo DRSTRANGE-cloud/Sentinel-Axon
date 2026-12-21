@@ -21,7 +21,21 @@ def build_incident_report_pdf(db: Session, incident: Incident) -> bytes:
     application = db.query(Application).filter(Application.id == incident.application_id).first()
     application_name = application.name if application else None
     events = linked_events(db, incident.id)
-    agent_outputs = db.query(AgentOutput).filter(AgentOutput.incident_id == incident.id).order_by(AgentOutput.started_at.asc()).all()
+    all_outputs = (
+        db.query(AgentOutput)
+        .filter(AgentOutput.incident_id == incident.id)
+        .order_by(AgentOutput.started_at.desc())
+        .all()
+    )
+    stage_order = {"log_analysis": 0, "threat_investigation": 1, "response_recommendation": 2}
+    if all_outputs:
+        latest_run_id = all_outputs[0].run_id
+        agent_outputs = sorted(
+            (row for row in all_outputs if row.run_id == latest_run_id),
+            key=lambda row: stage_order.get(row.stage, 99),
+        )
+    else:
+        agent_outputs = []
     generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     metadata = _redact_mapping(incident.incident_metadata or {})
 

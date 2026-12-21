@@ -3,7 +3,6 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Response
 
 from app.core.deps import Admin, Analyst, DbSession
-from app.models.incident import Incident
 from app.repositories.incident_repository import get_incident as query_incident, linked_events, list_incidents
 from app.schemas.incident import IncidentCreate, IncidentDetail, IncidentListResponse, IncidentResponse, IncidentStatusUpdate
 from app.services.incident_report import build_incident_report_pdf

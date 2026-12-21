@@ -26,7 +26,18 @@ export interface IncidentSummary {
   linked_events?: IncidentEvent[];
 }
 
-export interface IncidentEvent { id: string; event_type: string; created_at: string; user_identifier?: string | null; ip_address?: string | null; user_agent?: string | null; device_name?: string | null; location?: string | null; event_metadata: Record<string, unknown>; risk_points: number; }
+export interface IncidentEvent {
+  id: string;
+  event_type: string;
+  created_at: string;
+  user_identifier?: string | null;
+  ip_address?: string | null;
+  user_agent?: string | null;
+  device_name?: string | null;
+  location?: string | null;
+  event_metadata: Record<string, unknown>;
+  risk_points: number;
+}
 
 export async function fetchIncidents(filters: { severity?: string; status?: string; application_id?: string } = {}) {
   const query = new URLSearchParams();
@@ -34,37 +45,49 @@ export async function fetchIncidents(filters: { severity?: string; status?: stri
   return apiJson<IncidentListResponse>(`/v1/incidents${query.size ? `?${query}` : ""}`);
 }
 
-export async function fetchIncident(id: string) { return apiJson<IncidentSummary>(`/v1/incidents/${encodeURIComponent(id)}`); }
-export async function updateIncidentStatus(id: string, status: string) { return apiJson<IncidentSummary>(`/v1/incidents/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) }); }
-export async function startInvestigation(id: string, force = false) { return apiJson<{ run_id: string; status: string }>(`/v1/incidents/${encodeURIComponent(id)}/investigate${force ? "?force=true" : ""}`, { method: "POST" }); }
-export interface Investigation { run_id: string | null; stages: Record<string, { status: string; output?: Record<string, unknown>; error?: string | null; latency_ms?: number | null; usage?: Record<string, number> | null }>; recommendations: { action: string; priority: string; rationale: string; related_rule_ids: string[]; executed: false }[]; mitre: { id: string; name: string }[]; }
-export async function fetchInvestigation(id: string) { return apiJson<Investigation>(`/v1/incidents/${encodeURIComponent(id)}/investigation`); }
+export async function fetchIncident(id: string) {
+  return apiJson<IncidentSummary>(`/v1/incidents/${encodeURIComponent(id)}`);
+}
 
-export async function fetchLatestIncident(): Promise<IncidentSummary | null> {
-  const data = await apiJson<IncidentListResponse>("/v1/incidents", {
-    headers: {
-      Accept: "application/json",
-    },
+export async function updateIncidentStatus(id: string, status: string) {
+  return apiJson<IncidentSummary>(`/v1/incidents/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ status }),
   });
+}
 
-  if (!data || !Array.isArray(data.incidents)) {
-    throw new Error("GET /v1/incidents returned an unexpected response shape.");
-  }
+export async function startInvestigation(id: string, force = false) {
+  return apiJson<{ run_id: string; status: string }>(
+    `/v1/incidents/${encodeURIComponent(id)}/investigate${force ? "?force=true" : ""}`,
+    { method: "POST" }
+  );
+}
 
-  const incident = data.incidents[0];
-  if (incident === undefined) return null;
-  if (
-    !incident ||
-    typeof incident.id !== "string" ||
-    typeof incident.application_id !== "string" ||
-    typeof incident.title !== "string" ||
-    typeof incident.severity !== "string" ||
-    typeof incident.risk_score !== "number"
-  ) {
-    throw new Error("GET /v1/incidents returned an invalid incident record.");
-  }
+export interface Investigation {
+  run_id: string | null;
+  stages: Record<
+    string,
+    {
+      status: string;
+      output?: Record<string, unknown>;
+      error?: string | null;
+      latency_ms?: number | null;
+      usage?: Record<string, number> | null;
+    }
+  >;
+  recommendations: {
+    action: string;
+    priority: string;
+    rationale: string;
+    related_rule_ids: string[];
+    executed: false;
+  }[];
+  mitre: { id: string; name: string }[];
+}
 
-  return incident;
+export async function fetchInvestigation(id: string) {
+  return apiJson<Investigation>(`/v1/incidents/${encodeURIComponent(id)}/investigation`);
 }
 
 export async function generateIncidentReport(incidentId: string): Promise<Blob> {

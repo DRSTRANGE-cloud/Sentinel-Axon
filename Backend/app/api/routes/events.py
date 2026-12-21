@@ -4,6 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from app.core.client_ip import normalize_ip
 from app.core.deps import Analyst, DbSession
 from app.core.security import hash_api_key, secrets_match
 from app.models.application import Application
@@ -31,7 +32,7 @@ def create_event(
         application_id=event_data.application_id,
         event_type=event_data.event_type,
         user_identifier=event_data.user_identifier,
-        ip_address=event_data.ip_address,
+        ip_address=normalize_ip(event_data.ip_address),
         user_agent=(event_data.user_agent or "")[:256] or None,
         device_name=event_data.device_name,
         location=event_data.location,
@@ -63,7 +64,10 @@ def get_events(
     if user_identifier:
         query = query.filter(Event.user_identifier == user_identifier)
     if ip_address:
-        query = query.filter(Event.ip_address == ip_address)
+        normalized_ip = normalize_ip(ip_address)
+        if normalized_ip is None:
+            return EventListResponse(events=[], total=0)
+        query = query.filter(Event.ip_address == normalized_ip)
     if since:
         query = query.filter(Event.created_at >= since)
     total = query.count()
