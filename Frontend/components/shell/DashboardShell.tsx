@@ -95,7 +95,7 @@ export function DashboardShell({ children, openAccess }: { children: React.React
             type="button"
             onClick={() => setOpen(false)}
             aria-label="Close navigation menu"
-            className="flex h-8 w-8 items-center justify-center rounded text-text-muted hover:bg-surface-raised hover:text-foreground lg:hidden"
+            className="flex h-[40px] w-[40px] items-center justify-center rounded text-text-muted hover:bg-surface-raised hover:text-foreground lg:hidden"
           >
             <X className="h-4 w-4" />
           </button>
@@ -145,7 +145,7 @@ export function DashboardShell({ children, openAccess }: { children: React.React
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded text-text-muted hover:bg-surface-raised hover:text-foreground lg:hidden"
+              className="flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded text-text-muted hover:bg-surface-raised hover:text-foreground lg:hidden"
               aria-label="Open navigation"
               aria-expanded={open}
               onClick={() => setOpen(true)}

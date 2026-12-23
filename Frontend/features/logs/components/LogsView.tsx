@@ -11,17 +11,21 @@ import {
 } from "@/features/logs/components";
 import {
   defaultLogFilters,
-  filterLogs,
-  getFilterOptions,
+  fetchEventFacets,
+  filtersToServerParams,
+  timeRangeToSince,
+  type EventFacets,
   type LogFilters,
   type LogRecord,
 } from "@/features/logs";
 import { copyText, fetchAllMatchingLogs, formatLogLine } from "@/features/logs/copy";
-import { deriveLevel, describeEvent, userLabel } from "@/features/logs/format";
+import { deriveLevel, describeEvent, ipDisplay, readableEventType, shortUserId, userLabel } from "@/features/logs/format";
 import { useEventLogs } from "@/features/logs/hooks";
 import { fetchEntityTimeline } from "@/features/forensics/api";
 import type { ForensicEvent } from "@/features/forensics/types";
 import { useApplications, resolveAppName } from "@/features/applications/hooks";
+import { useIncidentsCache } from "@/features/incidents/hooks";
+import { useSlowLoadNotice } from "@/hooks/useSlowLoadNotice";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { SeverityBadge } from "@/components/ui/SeverityBadge";
 
@@ -32,6 +36,7 @@ interface ActivityScope {
 }
 
 const ACTIVITY_PAGE_SIZE = 15;
+const EMPTY_FACETS: EventFacets = { users: [], event_types: [], ips: [] };
 
 function UserActivityPanel({
   scope,
@@ -114,7 +119,7 @@ function UserActivityPanel({
       ) : events.length === 0 ? (
         <p className="p-4 text-xs text-text-muted">No activity recorded for this {scope.entityType === "user_identifier" ? "user" : "IP address"}.</p>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="scroll-shadow-x overflow-x-auto">
           <table className="min-w-[780px] w-full border-collapse text-left text-xs">
             <thead className="border-b border-border bg-[#0f1318] text-[10px] font-bold uppercase tracking-wider text-text-muted">
               <tr>
@@ -138,6 +143,7 @@ function UserActivityPanel({
                 };
                 const desc = describeEvent(like);
                 const level = deriveLevel(like);
+                const ip = ipDisplay(ev.ipAddress);
                 return (
                   <tr key={ev.id} className="align-middle hover:bg-surface-raised">
                     <td className="whitespace-nowrap px-3 py-2 font-mono text-[11px] text-text-muted">
@@ -148,7 +154,9 @@ function UserActivityPanel({
                     </td>
                     <td className="px-3 py-2 text-foreground">{desc.sentence}</td>
                     <td className="px-3 py-2 text-text-muted">{resolveAppName(ev.application, appNames)}</td>
-                    <td className="px-3 py-2 font-mono text-[11px] text-text-muted">{ev.ipAddress ?? "—"}</td>
+                    <td className={`px-3 py-2 font-mono text-[11px] text-text-muted ${ip.note ? "italic" : ""}`} title={ip.note ?? undefined}>
+                      {ip.text}
+                    </td>
                   </tr>
                 );
               })}
@@ -199,28 +207,75 @@ function UserActivityPanel({
 
 export default function LogsPage() {
   const [filters, setFilters] = useState<LogFilters>(defaultLogFilters);
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
+  const [live, setLive] = useState(true);
   const [selectedLog, setSelectedLog] = useState<LogRecord | null>(null);
   const [activityScope, setActivityScope] = useState<ActivityScope | null>(null);
+  const [facets, setFacets] = useState<EventFacets>(EMPTY_FACETS);
   const [copied, setCopied] = useState(false);
   const [copying, setCopying] = useState<"text" | "json" | null>(null);
   const [copyMessage, setCopyMessage] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const rawCopyTimerRef = useRef<number | null>(null);
+  const facetsTicketRef = useRef(0);
 
-  const [seenEvents, setSeenEvents] = useState<Array<{ value: string; label: string }>>([]);
-  const [seenUsers, setSeenUsers] = useState<Array<{ value: string; label: string }>>([]);
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      if (rawCopyTimerRef.current) window.clearTimeout(rawCopyTimerRef.current);
+    };
+  }, []);
 
   const { applications: registeredApps, appNames } = useApplications();
+  const { openBySubject } = useIncidentsCache();
 
-  const { logs, total, isLoading, isRefreshing, error, lastUpdated, refresh, setError } = useEventLogs(
+  // Debounce search text before hitting GET /v1/events?q=...
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(filters.search);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [filters.search]);
+
+  const scopeSince = useMemo(() => timeRangeToSince(filters.timeRange), [filters.timeRange]);
+  const serverParams = useMemo(
+    () => ({
+      ...filtersToServerParams(filters, debouncedSearch),
+      since: scopeSince,
+    }),
+    [filters, debouncedSearch, scopeSince]
+  );
+
+  // Fetch dataset-wide filter options whenever application or time range changes.
+  useEffect(() => {
+    const ticket = ++facetsTicketRef.current;
+    let active = true;
+    fetchEventFacets({
+      applicationId: filters.application === "ALL" ? undefined : filters.application,
+      since: scopeSince,
+    })
+      .then((result) => {
+        if (active && ticket === facetsTicketRef.current) setFacets(result);
+      })
+      .catch(() => {
+        // Keep existing facet options if refresh fails transiently.
+      });
+    return () => {
+      active = false;
+    };
+  }, [filters.application, scopeSince]);
+
+  const { logs, total, isLoading, isRefreshing, error, lastUpdated, refresh, setError } = useEventLogs({
     page,
     pageSize,
-    filters.event === "ALL" ? undefined : filters.event,
-    filters.application === "ALL" ? undefined : filters.application,
-    filters.user === "ALL" ? undefined : filters.user,
-    appNames
-  );
+    ...serverParams,
+    appNames,
+    live,
+  });
+
+  const isWaking = useSlowLoadNotice(isLoading && logs.length === 0);
 
   // Re-resolve application names if /v1/applications arrived after initial logs fetch.
   const enrichedLogs = useMemo(
@@ -234,53 +289,53 @@ export default function LogsPage() {
     [logs, appNames]
   );
 
-  const currentOptions = useMemo(() => getFilterOptions(enrichedLogs), [enrichedLogs]);
+  const applications = useMemo(
+    () =>
+      [...registeredApps]
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((app) => ({ value: app.id, label: app.name })),
+    [registeredApps]
+  );
 
-  const applications = useMemo(() => {
-    const merged = new Map<string, string>();
-    for (const app of registeredApps) merged.set(app.id, app.name);
-    for (const item of currentOptions.applications) {
-      if (!merged.has(item.value)) merged.set(item.value, item.label);
-    }
-    return Array.from(merged.entries())
-      .sort(([, a], [, b]) => a.localeCompare(b))
-      .map(([value, label]) => ({ value, label }));
-  }, [registeredApps, currentOptions.applications]);
+  const events = useMemo(
+    () =>
+      facets.event_types.map((item) => ({
+        value: item.event_type,
+        label: `${readableEventType(item.event_type)} (${item.count})`,
+      })),
+    [facets.event_types]
+  );
 
-  const events = useMemo(() => {
-    const merged = new Map<string, string>();
-    for (const item of seenEvents) merged.set(item.value, item.label);
-    for (const item of currentOptions.events) merged.set(item.value, item.label);
-    return Array.from(merged.entries())
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([value, label]) => ({ value, label }));
-  }, [seenEvents, currentOptions.events]);
+  const users = useMemo(
+    () =>
+      facets.users.map((item) => {
+        const shortId = shortUserId(item.user_identifier);
+        const label = item.label ? `${item.label} (${shortId})` : shortId || item.user_identifier;
+        return { value: item.user_identifier, label };
+      }),
+    [facets.users]
+  );
 
-  const users = useMemo(() => {
-    const merged = new Map<string, string>();
-    for (const item of seenUsers) merged.set(item.value, item.label);
-    for (const item of currentOptions.users) merged.set(item.value, item.label);
-    return Array.from(merged.entries())
-      .sort(([, a], [, b]) => a.localeCompare(b))
-      .map(([value, label]) => ({ value, label }));
-  }, [seenUsers, currentOptions.users]);
+  const ips = useMemo(
+    () =>
+      facets.ips.map((item) => {
+        const display = ipDisplay(item.ip_address);
+        const label = display.note ? `${display.text} [${item.ip_address}] (${item.count})` : `${display.text} (${item.count})`;
+        return { value: item.ip_address, label };
+      }),
+    [facets.ips]
+  );
 
-  const filteredLogs = useMemo(() => filterLogs(enrichedLogs, filters), [enrichedLogs, filters]);
   const pageCount = Math.ceil(total / pageSize);
   const safePage = pageCount > 0 ? Math.min(page, pageCount) : 1;
 
-  const clientFilterActive = Boolean(filters.search.trim()) || filters.level !== "ALL";
-  const matchHint = clientFilterActive ? `${filteredLogs.length} matches on this page` : null;
-
   const updateFilters = (nextFilters: LogFilters) => {
-    setSeenEvents(events);
-    setSeenUsers(users);
     if (nextFilters.user !== filters.user && activityScope?.entityType === "user_identifier") {
       if (nextFilters.user === "ALL") {
         setActivityScope(null);
       } else {
         const nextLabel =
-          users.find((u) => u.value === nextFilters.user)?.label ??
+          facets.users.find((u) => u.user_identifier === nextFilters.user)?.label ??
           userLabel({ user_identifier: nextFilters.user });
         setActivityScope({ entityType: "user_identifier", value: nextFilters.user, label: nextLabel });
       }
@@ -290,10 +345,18 @@ export default function LogsPage() {
     setError(null);
   };
 
+  const clearAllFilters = () => {
+    setFilters(defaultLogFilters);
+    setDebouncedSearch("");
+    setActivityScope(null);
+    setPage(1);
+    setError(null);
+  };
+
   const openUserActivityFromFilter = () => {
     if (filters.user === "ALL") return;
     const matchedLabel =
-      users.find((u) => u.value === filters.user)?.label ??
+      facets.users.find((u) => u.user_identifier === filters.user)?.label ??
       userLabel({ user_identifier: filters.user });
     setActivityScope({ entityType: "user_identifier", value: filters.user, label: matchedLabel });
   };
@@ -318,7 +381,7 @@ export default function LogsPage() {
     setCopying(mode);
     try {
       const { logs: allLogs, totalMatching, truncated } = await fetchAllMatchingLogs({
-        filters,
+        filters: { ...filters, search: debouncedSearch },
         appNames,
       });
       const content =
@@ -341,7 +404,8 @@ export default function LogsPage() {
   const copyRawLog = async (log: LogRecord) => {
     await copyText(JSON.stringify(log.raw, null, 2));
     setCopied(true);
-    window.setTimeout(() => setCopied(false), 2000);
+    if (rawCopyTimerRef.current) window.clearTimeout(rawCopyTimerRef.current);
+    rawCopyTimerRef.current = window.setTimeout(() => setCopied(false), 2000);
   };
 
   return (
@@ -349,6 +413,8 @@ export default function LogsPage() {
       <LogsHeader
         isRefreshing={isRefreshing}
         lastUpdated={lastUpdated}
+        live={live}
+        onToggleLive={() => setLive((current) => !current)}
         onRefresh={refresh}
         onCopyText={() => void handleCopyAll("text")}
         onCopyJson={() => void handleCopyAll("json")}
@@ -363,8 +429,16 @@ export default function LogsPage() {
         applications={applications}
         events={events}
         users={users}
+        ips={ips}
         onChange={updateFilters}
+        onClearAll={clearAllFilters}
       />
+
+      {isWaking ? (
+        <div role="status" className="border border-severity-medium/50 bg-surface px-3 py-2 text-xs text-severity-medium">
+          Backend is waking up (free tier)…
+        </div>
+      ) : null}
 
       {activityScope ? (
         <UserActivityPanel
@@ -381,12 +455,15 @@ export default function LogsPage() {
 
       {!error || logs.length > 0 ? (
         <LogsTable
-          logs={filteredLogs}
+          logs={enrichedLogs}
           isLoading={isLoading}
           isFetching={isRefreshing && !isLoading}
           selectedId={selectedLog?.id ?? null}
+          openBySubject={openBySubject}
           onSelect={setSelectedLog}
-          matchHint={matchHint}
+          onFilterUser={(userId) => updateFilters({ ...filters, user: userId })}
+          onFilterIp={(ip) => updateFilters({ ...filters, ip })}
+          onFilterEvent={(eventType) => updateFilters({ ...filters, event: eventType })}
         />
       ) : null}
 

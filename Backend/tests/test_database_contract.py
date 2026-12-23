@@ -502,3 +502,110 @@ def test_retry_from_failed_stage_c_reuses_a_and_b_and_report_uses_latest_run(cli
     assert b"Enable rate limiting" in pdf
 
 
+def test_events_search_risk_range_until_and_facets(client, db):
+    from datetime import timezone
+    app_a, _ = _application(db, "Facet App A")
+    app_b, _ = _application(db, "Facet App B")
+    base = datetime(2026, 12, 20, 10, 0, 0, tzinfo=timezone.utc).replace(tzinfo=None)
+    e1 = Event(
+        application_id=app_a.id,
+        event_type="LOGIN_FAILED",
+        user_identifier="u-alpha",
+        ip_address="203.0.113.10",
+        user_agent="TestAgent/100%",
+        event_metadata={"user_label": "Alice Old", "note": "50_percent"},
+        risk_points=3,
+        created_at=base,
+    )
+    e2 = Event(
+        application_id=app_a.id,
+        event_type="AUTHZ_DENIED",
+        user_identifier="u-alpha",
+        ip_address="203.0.113.10",
+        user_agent="Browser/2.0",
+        event_metadata={"user_label": "Alice New"},
+        risk_points=15,
+        created_at=base + timedelta(minutes=30),
+    )
+    e3 = Event(
+        application_id=app_a.id,
+        event_type="ROLE_CHANGE",
+        user_identifier="u-beta",
+        ip_address="::1",
+        user_agent="AdminCLI/1.0",
+        event_metadata={"note": "path\\dir"},
+        risk_points=40,
+        created_at=base + timedelta(hours=2),
+    )
+    e4 = Event(
+        application_id=app_b.id,
+        event_type="LOGIN_SUCCESS",
+        user_identifier="u-other",
+        ip_address="198.51.100.99",
+        user_agent="OtherApp",
+        event_metadata={"user_label": "Bob"},
+        risk_points=0,
+        created_at=base + timedelta(hours=1),
+    )
+    db.add_all([e1, e2, e3, e4])
+    db.commit()
+    headers = {"Authorization": "Bearer test-analyst"}
+
+    # Space-to-underscore match finds LOGIN_FAILED.
+    r_space = client.get(f"/v1/events?application_id={app_a.id}&q=login%20failed", headers=headers)
+    assert r_space.status_code == 200 and r_space.json()["total"] == 1
+    assert r_space.json()["events"][0]["event_type"] == "LOGIN_FAILED"
+
+    # Match metadata user_label.
+    r_label = client.get(f"/v1/events?application_id={app_a.id}&q=Alice%20New", headers=headers)
+    assert r_label.status_code == 200 and r_label.json()["total"] == 1
+    assert r_label.json()["events"][0]["id"] == str(e2.id)
+
+    # Wildcard escaping: "100%" matches only literal "100%", not "100" + arbitrary chars.
+    r_pct = client.get(f"/v1/events?application_id={app_a.id}&q=100%25", headers=headers)
+    assert r_pct.status_code == 200 and r_pct.json()["total"] == 1
+    assert r_pct.json()["events"][0]["id"] == str(e1.id)
+
+    r_under = client.get(f"/v1/events?application_id={app_a.id}&q=50_percent", headers=headers)
+    assert r_under.status_code == 200 and r_under.json()["total"] == 1
+    assert r_under.json()["events"][0]["id"] == str(e1.id)
+
+    # min_risk / max_risk filtering and total accuracy.
+    r_risk = client.get(f"/v1/events?application_id={app_a.id}&min_risk=10&max_risk=29", headers=headers)
+    assert r_risk.status_code == 200 and r_risk.json()["total"] == 1
+    assert r_risk.json()["events"][0]["id"] == str(e2.id)
+
+    # until filter.
+    until_iso = (base + timedelta(minutes=45)).isoformat()
+    r_until = client.get(f"/v1/events?application_id={app_a.id}&until={until_iso}", headers=headers)
+    assert r_until.status_code == 200 and r_until.json()["total"] == 2
+
+    # q shorter than 2 chars returns 422.
+    assert client.get("/v1/events?q=a", headers=headers).status_code == 422
+
+    # Facets endpoint returns latest user label, event type counts, clean IP values, and respects scoping.
+    facets_res = client.get(f"/v1/events/facets?application_id={app_a.id}", headers=headers)
+    assert facets_res.status_code == 200
+    facets = facets_res.json()
+    assert [u["user_identifier"] for u in facets["users"]] == ["u-beta", "u-alpha"]
+    assert facets["users"][0]["label"] is None and facets["users"][0]["count"] == 1
+    assert facets["users"][1]["label"] == "Alice New" and facets["users"][1]["count"] == 2
+    assert {item["event_type"]: item["count"] for item in facets["event_types"]} == {
+        "LOGIN_FAILED": 1,
+        "AUTHZ_DENIED": 1,
+        "ROLE_CHANGE": 1,
+    }
+    assert {item["ip_address"]: item["count"] for item in facets["ips"]} == {
+        "203.0.113.10": 2,
+        "::1": 1,
+    }
+
+    # Facets respect workspace scoping and until bound.
+    facets_b = client.get(f"/v1/events/facets?workspace_id={app_b.workspace_id}", headers=headers)
+    assert facets_b.status_code == 200
+    assert [u["user_identifier"] for u in facets_b.json()["users"]] == ["u-other"]
+    facets_until = client.get(f"/v1/events/facets?application_id={app_a.id}&until={until_iso}", headers=headers)
+    assert [u["user_identifier"] for u in facets_until.json()["users"]] == ["u-alpha"]
+
+
+

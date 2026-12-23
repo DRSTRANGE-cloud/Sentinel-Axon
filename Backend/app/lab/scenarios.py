@@ -125,6 +125,58 @@ def _contact_spam(base):
     return [_ev(base, i * 30, "CONTACT_SUBMITTED", None, "203.0.113.200") for i in range(6)]
 
 
+def _distributed_brute_force(base):
+    return [_ev(base, i * 6, "LOGIN_FAILED", "victim-dist", f"203.0.113.{10 + i}", reason="bad_password") for i in range(12)]
+
+
+def _slow_credential_stuffing(base):
+    return [_ev(base, i * 240, "LOGIN_FAILED", f"slow-acct-{i + 1}", "203.0.113.150", reason="bad_password") for i in range(8)]
+
+
+def _takeover_without_change(base):
+    return _takeover(base, user="victim-quiet", home="198.51.100.51", attacker="203.0.113.88", failures=10)
+
+
+def _admin_bulk_reads(base):
+    return [_ev(base, i * 90, "DATA_EXPORT", "admin-export", "198.51.100.92", resource="users", record_count=150) for i in range(3)]
+
+
+def _new_ip_login(base):
+    return [
+        _ev(base, 0, "LOGIN_SUCCESS", "traveler-1", "198.51.100.12", role="buyer"),
+        _ev(base, 1800, "LOGIN_SUCCESS", "traveler-1", "203.0.113.210", role="buyer"),
+    ]
+
+
+def _quiet_privilege_escalation(base):
+    return [
+        _ev(base, 0, "LOGIN_SUCCESS", "insider-1", "198.51.100.64", role="admin"),
+        _ev(base, 120, "ROLE_CHANGE", "insider-1", "198.51.100.64", target_user_id="acct-22", changes={"isAdmin": {"from": False, "to": True}}),
+    ]
+
+
+def _legit_admin_role_change(base):
+    return [
+        _ev(base, 0, "LOGIN_SUCCESS", "ops-admin", "198.51.100.15", role="admin"),
+        _ev(base, 90, "ROLE_CHANGE", "ops-admin", "198.51.100.15", target_user_id="staff-9", changes={"isSeller": {"from": False, "to": True}}),
+    ]
+
+
+def _returning_customer_high_cod(base):
+    return [
+        _ev(base, 0, "LOGIN_SUCCESS", "loyal-buyer", "198.51.100.25", role="buyer"),
+        _ev(base, 60, "ORDER_PLACED", "loyal-buyer", "198.51.100.25", order_id="ord-500", payment_method="COD", items_count=4,
+            items_total_client=9000, items_total_server=9000, first_order=False, new_shipping_address=False),
+    ]
+
+
+def _owner_password_change(base):
+    return [
+        _ev(base, 0, "LOGIN_SUCCESS", "careful-user", "198.51.100.30", role="buyer"),
+        _ev(base, 120, "PROFILE_UPDATE", "careful-user", "198.51.100.30", changed_fields=["password"]),
+    ]
+
+
 SCENARIOS: tuple[Scenario, ...] = (
     Scenario("brute_force", "Brute force", "20 failed logins against one account from one IP in under two minutes.",
              "malicious", True, "MEDIUM", ("S1", "W1"), _brute_force),
@@ -158,6 +210,29 @@ SCENARIOS: tuple[Scenario, ...] = (
              "observe", False, None, ("W10",), _review_burst),
     Scenario("contact_spam", "Contact form spam", "Six contact submissions from one IP.",
              "observe", False, None, ("W10",), _contact_spam),
+    Scenario("distributed_brute_force", "Distributed brute force", "12 failed logins against one account spread across 12 different IPs.",
+             "malicious", False, None, ("S1", "W1"), _distributed_brute_force,
+             known_limitation="Known blind spot: S1 (3) + W1 (25) totals 28, below the 40-point incident threshold, and 12 failures stay below W1's escalation count."),
+    Scenario("slow_credential_stuffing", "Slow credential stuffing", "One failed login every 4 minutes for 8 different accounts from one IP.",
+             "malicious", False, None, ("S1",), _slow_credential_stuffing,
+             known_limitation="Known blind spot: the failures are spaced wider than W2's window, so only individual S1 events fire."),
+    Scenario("takeover_without_change", "Takeover without profile change", "A known account sees failures and a success from a new IP without changing its password.",
+             "malicious", True, "MEDIUM", ("S1", "W1", "W3"), _takeover_without_change),
+    Scenario("admin_bulk_reads", "Repeated admin bulk reads", "An admin exports 150 user records three times within a few minutes.",
+             "malicious", False, None, ("S8",), _admin_bulk_reads,
+             known_limitation="Known blind spot: S8 is counted once per incident (25 points) and does not reach the 40-point threshold without an anomalous login (W7)."),
+    Scenario("new_ip_login", "Login from a new IP", "A successful login from a new IP with no preceding failures.",
+             "observe", False, None, ("W4",), _new_ip_login),
+    Scenario("quiet_privilege_escalation", "Quiet privilege escalation", "A role change performed with no prior login anomaly.",
+             "observe", True, "MEDIUM", ("S6",), _quiet_privilege_escalation,
+             known_limitation="Without a preceding login anomaly, this cannot be told apart from a legitimate admin role change."),
+    Scenario("legit_admin_role_change", "Legitimate admin role change", "An admin logs in normally and grants seller access to a staff member.",
+             "benign", True, "MEDIUM", ("S6",), _legit_admin_role_change,
+             known_limitation="Known false positive: S6 alone is 40 points, which meets the incident threshold even without a preceding login anomaly."),
+    Scenario("returning_customer_high_cod", "Returning customer high-value COD", "A returning customer places a COD order above the threshold to an existing address.",
+             "benign", False, None, (), _returning_customer_high_cod),
+    Scenario("owner_password_change", "Owner password change", "A customer logs in normally and updates their own password once.",
+             "benign", False, None, ("S5",), _owner_password_change),
 )
 
 BY_ID = {scenario.id: scenario for scenario in SCENARIOS}

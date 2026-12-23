@@ -26,6 +26,8 @@ def test_retry_after_header_and_message_parsing():
 
     assert provider._retry_after_seconds(RuntimeError("Please try again in 20.1375s.")) == pytest.approx(20.1375)
     assert provider._retry_after_seconds(RuntimeError("Try again in 1m2.5s")) == pytest.approx(62.5)
+    assert provider._retry_after_seconds(RuntimeError("Try again in 1m200ms")) == pytest.approx(60.2)
+    assert provider._retry_after_seconds(RuntimeError("Try again in 2m")) == pytest.approx(120.0)
     assert provider._retry_after_seconds(RuntimeError("Retry after 350ms")) == pytest.approx(0.35)
     assert provider._retry_after_seconds(RuntimeError("no duration here")) is None
 

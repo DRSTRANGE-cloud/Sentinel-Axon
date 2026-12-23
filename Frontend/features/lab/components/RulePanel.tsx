@@ -5,7 +5,7 @@ import type { Catalog, Edits, RuleEdit, RuleInfo } from "../types";
 import { setParam, setRuleField, toggleDisabled } from "../overrides";
 
 const input =
-  "w-14 border border-border bg-background px-1.5 py-1 text-right font-mono text-xs text-foreground focus:border-accent focus:outline-none";
+  "w-full min-w-0 border border-border bg-background px-1.5 py-1 text-right font-mono text-xs text-foreground focus:border-accent focus:outline-none";
 const changed = "border-severity-medium bg-severity-medium/10 text-severity-medium";
 
 function parse(value: string): number | null {
@@ -61,8 +61,24 @@ function RuleTable({
   return (
     <div>
       <h3 className="px-3 pb-1 pt-3 text-[10px] font-bold uppercase tracking-wider text-text-muted">{title}</h3>
-      <div className="overflow-x-auto">
-      <table className="w-full min-w-[290px] text-xs">
+      <table className="w-full table-fixed text-xs">
+        <colgroup>
+          {windowed ? (
+            <>
+              <col className="w-[40%]" />
+              <col className="w-[16%]" />
+              <col className="w-[16%]" />
+              <col className="w-[16%]" />
+              <col className="w-[12%]" />
+            </>
+          ) : (
+            <>
+              <col className="w-[62%]" />
+              <col className="w-[24%]" />
+              <col className="w-[14%]" />
+            </>
+          )}
+        </colgroup>
         <thead>
           <tr className="text-left text-[10px] text-text-muted">
             <th className="px-3 py-1 font-normal">Rule</th>
@@ -81,15 +97,15 @@ function RuleTable({
                 key={rule.rule_id}
                 className={`border-t border-border/80 ${off ? "bg-surface-raised/30 opacity-55" : hasRuleEdit ? "bg-severity-medium/5" : ""}`}
               >
-                <td className="px-3 py-1.5" title={rule.description}>
+                <td className="break-words px-3 py-1.5 align-middle leading-snug" title={rule.description}>
                   <span className="font-mono font-semibold text-accent">{rule.rule_id}</span>{" "}
                   <span className="text-foreground">{rule.name}</span>
                 </td>
-                <td className="px-1 py-1 text-right">
+                <td className="px-1 py-1 text-right align-middle">
                   <Cell rule={rule} field="points" label="points" edits={edits} catalog={catalog} onChange={onChange} />
                 </td>
                 {windowed ? (
-                  <td className="px-1 py-1 text-right">
+                  <td className="px-1 py-1 text-right align-middle">
                     <Cell
                       rule={rule}
                       field="window_minutes"
@@ -101,7 +117,7 @@ function RuleTable({
                   </td>
                 ) : null}
                 {windowed ? (
-                  <td className="px-1 py-1 text-right">
+                  <td className="px-1 py-1 text-right align-middle">
                     <Cell
                       rule={rule}
                       field="threshold"
@@ -112,7 +128,7 @@ function RuleTable({
                     />
                   </td>
                 ) : null}
-                <td className="px-3 py-1 text-right">
+                <td className="px-3 py-1 text-right align-middle">
                   <input
                     type="checkbox"
                     aria-label={`Switch ${rule.rule_id} off`}
@@ -126,7 +142,6 @@ function RuleTable({
           })}
         </tbody>
       </table>
-      </div>
     </div>
   );
 }
@@ -157,7 +172,7 @@ export function RulePanel({
           type="button"
           onClick={onReset}
           disabled={changes === 0}
-          className="border border-border bg-background px-2 py-1 text-[11px] font-medium text-accent enabled:hover:border-accent disabled:cursor-not-allowed disabled:text-text-muted"
+          className="min-h-[40px] border border-border bg-background px-2 py-1 text-[11px] font-medium text-accent enabled:hover:border-accent disabled:cursor-not-allowed disabled:text-text-muted sm:min-h-0"
         >
           Reset{changes ? ` (${changes})` : ""}
         </button>
@@ -194,21 +209,23 @@ export function RulePanel({
               const current = edits.params[parameter.name] ?? parameter.default;
               const modified = current !== parameter.default;
               return (
-                <li key={parameter.name} className="flex items-center justify-between gap-2 border-t border-border/60 first:border-t-0 px-3 py-1.5 text-xs">
-                  <label htmlFor={`param-${parameter.name}`} className="text-foreground">
+                <li key={parameter.name} className="flex items-center justify-between gap-3 border-t border-border/60 px-3 py-1.5 text-xs first:border-t-0">
+                  <label htmlFor={`param-${parameter.name}`} className="min-w-0 break-words text-foreground">
                     {parameter.label}
                   </label>
-                  <input
-                    id={`param-${parameter.name}`}
-                    type="number"
-                    title={modified ? `Deployed default: ${parameter.default}` : `Default: ${parameter.default}`}
-                    className={`${input} w-20 ${modified ? changed : ""}`}
-                    value={current}
-                    min={parameter.min}
-                    max={parameter.max}
-                    step={parameter.step}
-                    onChange={(event) => onChange(setParam(edits, catalog, parameter.name, parse(event.target.value)))}
-                  />
+                  <div className="w-20 shrink-0">
+                    <input
+                      id={`param-${parameter.name}`}
+                      type="number"
+                      title={modified ? `Deployed default: ${parameter.default}` : `Default: ${parameter.default}`}
+                      className={`${input} ${modified ? changed : ""}`}
+                      value={current}
+                      min={parameter.min}
+                      max={parameter.max}
+                      step={parameter.step}
+                      onChange={(event) => onChange(setParam(edits, catalog, parameter.name, parse(event.target.value)))}
+                    />
+                  </div>
                 </li>
               );
             })}

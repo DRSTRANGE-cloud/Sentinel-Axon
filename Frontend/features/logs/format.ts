@@ -11,7 +11,17 @@ export interface EventLike {
   metadata?: Record<string, unknown> | null;
 }
 
+export type FilterableLevel = "INFO" | "WARN" | "ERROR" | "CRITICAL";
+
+export const LEVEL_RISK_RANGES: Record<FilterableLevel, { min?: number; max?: number }> = {
+  INFO: { max: 0 },
+  WARN: { min: 1, max: 14 },
+  ERROR: { min: 15, max: 29 },
+  CRITICAL: { min: 30 },
+};
+
 const VALID_LEVELS = new Set<LogLevel>(["DEBUG", "INFO", "WARN", "ERROR", "CRITICAL"]);
+const LOCAL_IP_NOTE = "Local or proxy address: the shop did not pass the visitor's real IP";
 
 function safeMeta(event: EventLike | null | undefined): Record<string, unknown> {
   if (!event || typeof event !== "object") return {};
@@ -28,6 +38,53 @@ function asNonEmptyString(value: unknown, maxLen = 60): string | null {
 
 function asReadableWords(value: string): string {
   return value.replaceAll("_", " ").trim().toLowerCase();
+}
+
+function isLocalOrNonRoutableIpv4(ip: string): boolean {
+  const parts = ip.split(".");
+  if (parts.length !== 4) return false;
+  const nums = parts.map((p) => (/^\d+$/.test(p) ? Number(p) : NaN));
+  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+  const [a, b] = nums;
+  if (a === 127) return true; // Loopback 127.0.0.0/8
+  if (a === 10) return true; // Private 10.0.0.0/8
+  if (a === 172 && b >= 16 && b <= 31) return true; // Private 172.16.0.0/12
+  if (a === 192 && b === 168) return true; // Private 192.168.0.0/16
+  if (a === 169 && b === 254) return true; // Link-local 169.254.0.0/16
+  return false;
+}
+
+function isLocalOrNonRoutableIpv6(ip: string): boolean {
+  const lower = ip.toLowerCase();
+  if (lower === "::1" || lower === "0:0:0:0:0:0:0:1") return true; // Loopback
+  if (/^fe[89ab][0-9a-f]:/.test(lower)) return true; // Link-local fe80::/10
+  if (/^f[cd][0-9a-f]{2}:/.test(lower)) return true; // Unique-local fc00::/7
+  return false;
+}
+
+export function ipDisplay(ip: string | null | undefined): { text: string; note: string | null } {
+  if (typeof ip !== "string") return { text: "—", note: null };
+  let candidate = ip.trim();
+  if (!candidate) return { text: "—", note: null };
+
+  const original = candidate;
+  if (candidate.startsWith("[") && candidate.includes("]")) {
+    candidate = candidate.slice(1, candidate.indexOf("]"));
+  }
+  const zoneIndex = candidate.indexOf("%");
+  if (zoneIndex !== -1) candidate = candidate.slice(0, zoneIndex);
+  if (candidate.includes("/")) {
+    candidate = candidate.split("/", 1)[0];
+  }
+  if (candidate.toLowerCase().startsWith("::ffff:")) {
+    const mapped = candidate.slice(7);
+    if (mapped.includes(".")) candidate = mapped;
+  }
+
+  if (candidate.includes(".") ? isLocalOrNonRoutableIpv4(candidate) : isLocalOrNonRoutableIpv6(candidate)) {
+    return { text: "Not forwarded", note: LOCAL_IP_NOTE };
+  }
+  return { text: original, note: null };
 }
 
 export function readableEventType(value: string | null | undefined): string {
@@ -64,9 +121,9 @@ export function deriveLevel(event: EventLike | null | undefined): LogLevel {
     if (VALID_LEVELS.has(normalized)) return normalized;
   }
   const points = typeof event?.risk_points === "number" && Number.isFinite(event.risk_points) ? event.risk_points : 0;
-  if (points >= 30) return "CRITICAL";
-  if (points >= 15) return "ERROR";
-  if (points >= 1) return "WARN";
+  if (LEVEL_RISK_RANGES.CRITICAL.min !== undefined && points >= LEVEL_RISK_RANGES.CRITICAL.min) return "CRITICAL";
+  if (LEVEL_RISK_RANGES.ERROR.min !== undefined && points >= LEVEL_RISK_RANGES.ERROR.min) return "ERROR";
+  if (LEVEL_RISK_RANGES.WARN.min !== undefined && points >= LEVEL_RISK_RANGES.WARN.min) return "WARN";
   return "INFO";
 }
 
@@ -144,7 +201,7 @@ export function describeEvent(event: EventLike | null | undefined): {
               : null;
         const method = asNonEmptyString(meta.payment_method, 40);
         const parts = [`${user} placed an order`];
-        if (total !== null) parts.push(`for ${total}`);
+        if (total !== null) parts.push(`for ₹${total}`);
         if (method) parts.push(`(${method})`);
         return { sentence: parts.join(" "), details };
       }

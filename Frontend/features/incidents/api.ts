@@ -39,9 +39,13 @@ export interface IncidentEvent {
   risk_points: number;
 }
 
-export async function fetchIncidents(filters: { severity?: string; status?: string; application_id?: string } = {}) {
+export async function fetchIncidents(
+  filters: { severity?: string; status?: string; application_id?: string; limit?: number } = {}
+) {
   const query = new URLSearchParams();
-  for (const [key, value] of Object.entries(filters)) if (value) query.set(key, value);
+  for (const [key, value] of Object.entries(filters)) {
+    if (value !== undefined && value !== "") query.set(key, String(value));
+  }
   return apiJson<IncidentListResponse>(`/v1/incidents${query.size ? `?${query}` : ""}`);
 }
 

@@ -4,10 +4,10 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Copy, History, X } from "lucide-react";
 import type { LogRecord } from "@/features/logs";
-import { describeEvent } from "../format";
+import { describeEvent, ipDisplay } from "../format";
 import { fetchEntityTimeline } from "@/features/forensics/api";
 import type { ForensicEvent } from "@/features/forensics/types";
-import { fetchIncidents, type IncidentSummary } from "@/features/incidents/api";
+import { useIncidentsCache } from "@/features/incidents/hooks";
 import { SeverityBadge } from "@/components/ui/SeverityBadge";
 
 interface LogDetailsDrawerProps {
@@ -16,23 +16,6 @@ interface LogDetailsDrawerProps {
   onCopy: (log: LogRecord) => void;
   onClose: () => void;
   onViewActivity?: (entityType: "user_identifier" | "ip_address", value: string, label: string) => void;
-}
-
-let cachedIncidents: IncidentSummary[] | null = null;
-let inflightIncidents: Promise<IncidentSummary[]> | null = null;
-
-function loadIncidentsOnce(): Promise<IncidentSummary[]> {
-  if (cachedIncidents) return Promise.resolve(cachedIncidents);
-  if (inflightIncidents) return inflightIncidents;
-  inflightIncidents = fetchIncidents()
-    .then((data) => {
-      cachedIncidents = data.incidents;
-      return data.incidents;
-    })
-    .finally(() => {
-      inflightIncidents = null;
-    });
-  return inflightIncidents;
 }
 
 export function LogDetailsDrawer({
@@ -70,11 +53,15 @@ function LogDetailsDrawerContent({
 }) {
   const userId = log.userId ?? null;
   const ip = log.ip ?? null;
+  const formattedIp = ipDisplay(ip);
 
   const [recentEvents, setRecentEvents] = useState<ForensicEvent[]>([]);
   const [activityLoading, setActivityLoading] = useState(Boolean(userId));
-  const [relatedIncidents, setRelatedIncidents] = useState<IncidentSummary[]>([]);
-  const [incidentsLoading, setIncidentsLoading] = useState(true);
+  const { incidents, isLoading: incidentsLoading } = useIncidentsCache();
+
+  const relatedIncidents = incidents.filter(
+    (inc) => (userId && inc.subject === userId) || (ip && inc.subject === ip)
+  );
 
   useEffect(() => {
     if (!userId) return;
@@ -95,27 +82,12 @@ function LogDetailsDrawerContent({
   }, [userId]);
 
   useEffect(() => {
-    let active = true;
-    loadIncidentsOnce()
-      .then((rows) => {
-        if (!active) return;
-        const matched = rows.filter(
-          (inc) =>
-            (userId && inc.subject === userId) ||
-            (ip && inc.subject === ip)
-        );
-        setRelatedIncidents(matched);
-      })
-      .catch(() => {
-        if (active) setRelatedIncidents([]);
-      })
-      .finally(() => {
-        if (active) setIncidentsLoading(false);
-      });
-    return () => {
-      active = false;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
     };
-  }, [userId, ip]);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
 
   const rawText = JSON.stringify(log.raw, null, 2);
   const device = typeof log.raw.device_name === "string" && log.raw.device_name ? log.raw.device_name : "Not provided";
@@ -123,8 +95,8 @@ function LogDetailsDrawerContent({
 
   return (
     <div className="fixed inset-0 z-[80] flex justify-end bg-black/45" role="dialog" aria-modal="true" aria-labelledby="log-details-title">
-      <button className="flex-1 cursor-default" aria-label="Close log details" onClick={onClose} />
-      <aside className="flex h-full w-full max-w-xl flex-col border-l border-border bg-surface">
+      <button className="hidden flex-1 cursor-default sm:block" aria-label="Close log details" onClick={onClose} />
+      <aside className="flex h-full w-full flex-col border-border bg-surface sm:max-w-xl sm:border-l">
         <div className="pane-header flex items-start justify-between gap-3 px-4 py-3">
           <div className="min-w-0">
             <p className="font-sans text-[10px] font-bold tracking-wider text-text-muted">LOG DETAILS</p>
@@ -135,7 +107,7 @@ function LogDetailsDrawerContent({
           <button
             type="button"
             onClick={onClose}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded border border-border bg-surface hover:border-accent"
+            className="flex h-[40px] w-[40px] shrink-0 items-center justify-center rounded border border-border bg-surface hover:border-accent sm:h-8 sm:w-8"
             aria-label="Close log details"
           >
             <X className="h-4 w-4 text-foreground" />
@@ -153,7 +125,15 @@ function LogDetailsDrawerContent({
             <Detail label="User ID" value={log.userId ?? "Not provided"} mono />
             <Detail label="Event" value={log.event} />
             <Detail label="Risk points" value={String(log.riskPoints)} mono />
-            <Detail label="IP" value={log.ip ?? "Not provided"} mono />
+            <div className="min-w-0 border border-border bg-background p-3">
+              <dt className="font-sans text-[10px] font-bold uppercase tracking-wider text-text-muted">IP</dt>
+              <dd className="mt-1.5 break-words font-mono text-[11px] text-foreground">
+                {ip ? formattedIp.text : "Not provided"}
+              </dd>
+              {formattedIp.note ? (
+                <p className="mt-1 text-[10px] leading-4 text-text-muted">{formattedIp.note}</p>
+              ) : null}
+            </div>
             <Detail label="Application" value={log.applicationName} />
             <Detail label="Device" value={device} />
             <Detail label="Location" value={location} />
@@ -210,7 +190,7 @@ function LogDetailsDrawerContent({
                 <button
                   type="button"
                   onClick={() => onViewActivity("user_identifier", userId, log.userLabel)}
-                  className="inline-flex items-center gap-1.5 border border-accent/50 bg-accent/10 px-3 py-1.5 text-xs font-medium text-accent hover:border-accent"
+                  className="inline-flex min-h-[40px] items-center gap-1.5 border border-accent/50 bg-accent/10 px-3 py-1.5 text-xs font-medium text-accent hover:border-accent sm:min-h-0"
                 >
                   <History className="h-3.5 w-3.5" />
                   View user activity
@@ -219,8 +199,8 @@ function LogDetailsDrawerContent({
               {ip && onViewActivity ? (
                 <button
                   type="button"
-                  onClick={() => onViewActivity("ip_address", ip, ip)}
-                  className="border border-border px-3 py-1.5 text-xs text-accent hover:border-accent"
+                  onClick={() => onViewActivity("ip_address", ip, formattedIp.text)}
+                  className="min-h-[40px] border border-border px-3 py-1.5 text-xs text-accent hover:border-accent sm:min-h-0"
                 >
                   All activity from this IP
                 </button>
@@ -264,7 +244,7 @@ function LogDetailsDrawerContent({
           <button
             type="button"
             onClick={() => onCopy(log)}
-            className="flex w-full items-center justify-center gap-2 rounded bg-accent py-2 font-sans text-xs font-bold text-[#14171a] transition-all hover:opacity-90"
+            className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded bg-accent py-2 font-sans text-xs font-bold text-[#14171a] transition-all hover:opacity-90"
           >
             <Copy className="h-4 w-4" />
             {copied ? "LOG COPIED" : "COPY RAW LOG"}

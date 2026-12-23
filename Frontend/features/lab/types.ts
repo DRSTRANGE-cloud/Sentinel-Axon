@@ -96,13 +96,20 @@ export interface SimulateResponse {
   changes: Change[];
 }
 
-export interface AblationRow {
+export interface ImpactRow {
   rule_id: string;
-  role: string;
+  name: string;
+  already_disabled: boolean;
+  fires_in_library: boolean;
+  scenarios_fired: number;
+  events_affected: number;
+  points_contributed: number;
   scenarios_changed: number;
   malicious_missed: string[];
   severity_lowered: string[];
   false_positives_removed: string[];
+  changes_outcome: boolean;
+  role: string;
 }
 
 export interface ReplayResponse {

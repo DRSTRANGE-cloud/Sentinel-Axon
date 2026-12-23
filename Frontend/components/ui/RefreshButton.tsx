@@ -25,7 +25,7 @@ export function RefreshButton({ onRefresh, isRefreshing, lastUpdated }: RefreshB
         type="button"
         onClick={() => void onRefresh()}
         disabled={isRefreshing}
-        className="inline-flex h-8 items-center gap-2 border border-border bg-surface px-3 text-xs font-semibold text-foreground transition-colors hover:border-accent disabled:cursor-not-allowed disabled:opacity-60"
+        className="inline-flex min-h-[40px] items-center gap-2 border border-border bg-surface px-3 text-xs font-semibold text-foreground transition-colors hover:border-accent disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-0 sm:h-8"
       >
         <RefreshCw className={`h-3.5 w-3.5 text-accent ${isRefreshing ? "animate-spin motion-reduce:animate-none" : ""}`} />
         {isRefreshing ? "Refreshing" : "Refresh"}

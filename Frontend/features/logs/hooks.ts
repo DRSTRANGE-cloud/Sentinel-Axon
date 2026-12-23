@@ -1,18 +1,32 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fetchEventLogs } from "./api";
+import { fetchEventLogsPage, type FetchEventLogsPageOptions } from "./api";
 import type { LogRecord } from "./types";
 
-export function useEventLogs(
-  page: number,
-  pageSize: number,
-  eventType?: string,
-  applicationId?: string,
-  userIdentifier?: string,
-  appNames: Map<string, string> = new Map(),
-  refreshIntervalMs = 4000
-) {
+export interface UseEventLogsParams extends Omit<FetchEventLogsPageOptions, "limit" | "offset"> {
+  page: number;
+  pageSize: number;
+  live?: boolean;
+  refreshIntervalMs?: number;
+}
+
+export function useEventLogs({
+  page,
+  pageSize,
+  eventType,
+  applicationId,
+  userIdentifier,
+  ipAddress,
+  since,
+  until,
+  minRisk,
+  maxRisk,
+  q,
+  appNames = new Map(),
+  live = true,
+  refreshIntervalMs = 4000,
+}: UseEventLogsParams) {
   const [logs, setLogs] = useState<LogRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -33,20 +47,26 @@ export function useEventLogs(
       if (!options.initial && inFlightRef.current) return;
       const ticket = ++requestIdRef.current;
       inFlightRef.current = true;
-      if (options.initial || !hasLoadedRef.current) {
+      if (options.initial && !hasLoadedRef.current) {
         setIsLoading(true);
       } else {
         setIsRefreshing(true);
       }
       try {
-        const response = await fetchEventLogs(
-          pageSize,
-          (page - 1) * pageSize,
+        const response = await fetchEventLogsPage({
+          limit: pageSize,
+          offset: (page - 1) * pageSize,
           eventType,
           applicationId,
           userIdentifier,
-          appNamesRef.current
-        );
+          ipAddress,
+          since,
+          until,
+          minRisk,
+          maxRisk,
+          q,
+          appNames: appNamesRef.current,
+        });
         if (ticket !== requestIdRef.current) return;
         setLogs(response.logs);
         setTotal(response.total);
@@ -64,11 +84,20 @@ export function useEventLogs(
         }
       }
     },
-    [page, pageSize, eventType, applicationId, userIdentifier]
+    [page, pageSize, eventType, applicationId, userIdentifier, ipAddress, since, until, minRisk, maxRisk, q]
   );
 
+  // Fetch immediately when filters or pagination change.
   useEffect(() => {
-    void load({ initial: true });
+    const startTimer = window.setTimeout(() => {
+      void load({ initial: true });
+    }, 0);
+    return () => window.clearTimeout(startTimer);
+  }, [load]);
+
+  // Poll only when live mode is enabled and the tab is visible.
+  useEffect(() => {
+    if (!live) return;
     const timer = window.setInterval(() => {
       if (!document.hidden) void load();
     }, refreshIntervalMs);
@@ -80,9 +109,9 @@ export function useEventLogs(
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [load, refreshIntervalMs]);
+  }, [live, load, refreshIntervalMs]);
 
-  const refresh = useCallback(() => load(), [load]);
+  const refresh = useCallback(() => load({ initial: true }), [load]);
 
   return { logs, total, isLoading, isRefreshing, error, lastUpdated, refresh, setError };
 }

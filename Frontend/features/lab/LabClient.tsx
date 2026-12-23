@@ -1,35 +1,59 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, FlaskConical, HelpCircle, Loader2, Play, RotateCcw, ShieldCheck } from "lucide-react";
+import { AlertCircle, CheckCircle2, FlaskConical, Loader2, Play, RotateCcw, ShieldCheck, Sparkles } from "lucide-react";
 import { useApplications } from "@/features/applications/hooks";
+import { formatIstTime } from "@/lib/time";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { getCatalog, simulate } from "./api";
-import { AblationPanel } from "./components/AblationPanel";
+import { getCatalog, getImpact, simulate } from "./api";
+import { CoverageInsights } from "./components/CoverageInsights";
+import { CoverageMatrix } from "./components/CoverageMatrix";
+import { buildCoverageModel, type CoverageFocus } from "./coverage";
+import { ImpactPanel } from "./components/ImpactPanel";
 import { LabTour } from "./components/LabTour";
 import { ReplayPanel } from "./components/ReplayPanel";
-import { ResultsPanel } from "./components/ResultsPanel";
+import { MetricsBar, ResultsPanel } from "./components/ResultsPanel";
 import { RulePanel } from "./components/RulePanel";
+import { SandboxChangesCard } from "./components/SandboxChangesCard";
 import { countChanges, emptyEdits, toPayload } from "./overrides";
 import { hasCompletedLabTour, markLabTourCompleted } from "./tutorial";
-import type { Catalog, Edits, SimulateResponse } from "./types";
+import type { Catalog, Edits, ImpactRow, SimulateResponse } from "./types";
+
+type LabTab = "scenarios" | "impact" | "coverage" | "replay";
+const TAB_ORDER: LabTab[] = ["scenarios", "impact", "coverage", "replay"];
+
+function readHashTab(): LabTab {
+  if (typeof window === "undefined") return "scenarios";
+  const hash = window.location.hash.replace("#", "");
+  return TAB_ORDER.includes(hash as LabTab) ? (hash as LabTab) : "scenarios";
+}
 
 export default function LabClient() {
   const { applications, isLoading: appsLoading, error: appsError } = useApplications();
   const [selectedAppId, setSelectedAppId] = useState("");
+  const [activeTab, setActiveTab] = useState<LabTab>("scenarios");
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [edits, setEdits] = useState<Edits>(emptyEdits);
   const [data, setData] = useState<SimulateResponse | null>(null);
+  const [impactRows, setImpactRows] = useState<ImpactRow[] | null>(null);
+  const [impactLoading, setImpactLoading] = useState(false);
+  const [impactError, setImpactError] = useState("");
   const [error, setError] = useState("");
   const [simError, setSimError] = useState("");
   const [statusNotice, setStatusNotice] = useState("");
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
+  const [impactRetryNonce, setImpactRetryNonce] = useState(0);
   const [tourOpen, setTourOpen] = useState(false);
+  const [tourBannerDismissed, setTourBannerDismissed] = useState(true);
   const [tourKey, setTourKey] = useState(0);
+  const [coverageFocus, setCoverageFocus] = useState<CoverageFocus>(null);
+  const tourButtonRef = useRef<HTMLButtonElement>(null);
   const latest = useRef(0);
-  const manualController = useRef<AbortController | null>(null);
+  const impactTicket = useRef(0);
 
   const payload = useMemo(() => toPayload(edits), [edits]);
   const payloadKey = JSON.stringify(payload);
@@ -41,27 +65,22 @@ export default function LabClient() {
   );
   const effectiveAppId = selectedApp?.id ?? "";
 
-  const runEvaluation = useCallback((nextPayload: ReturnType<typeof toPayload>) => {
-    manualController.current?.abort();
-    const controller = new AbortController();
-    manualController.current = controller;
-    const ticket = ++latest.current;
-    setRunning(true);
-    setSimError("");
-    simulate(nextPayload, controller.signal)
-      .then((response) => {
-        if (ticket !== latest.current) return;
-        setData(response);
-        setSimError("");
-      })
-      .catch((reason: unknown) => {
-        if (ticket === latest.current && !(reason instanceof Error && reason.name === "AbortError")) {
-          setSimError(reason instanceof Error ? reason.message : "Evaluation failed.");
-        }
-      })
-      .finally(() => {
-        if (ticket === latest.current) setRunning(false);
-      });
+  // Sync initial & external hash changes to active tab without hydration mismatch.
+  useEffect(() => {
+    const sync = () => setActiveTab(readHashTab());
+    const timer = window.setTimeout(sync, 0);
+    window.addEventListener("hashchange", sync);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("hashchange", sync);
+    };
+  }, []);
+
+  const selectTab = useCallback((tab: LabTab) => {
+    setActiveTab(tab);
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", `#${tab}`);
+    }
   }, []);
 
   const fetchCatalog = useCallback(() => {
@@ -104,7 +123,7 @@ export default function LabClient() {
     };
   }, []);
 
-  // Re-evaluate scenarios automatically after edits settle; ignore superseded responses.
+  // Single reactive evaluation path: debounced after edits settle or retryNonce bumps.
   useEffect(() => {
     if (!catalog) return;
     const ticket = ++latest.current;
@@ -116,6 +135,7 @@ export default function LabClient() {
           if (ticket !== latest.current) return;
           setData(response);
           setSimError("");
+          setLastUpdated(formatIstTime(new Date()));
         })
         .catch((reason: unknown) => {
           if (ticket === latest.current && !(reason instanceof Error && reason.name === "AbortError")) {
@@ -130,21 +150,64 @@ export default function LabClient() {
       window.clearTimeout(timer);
       controller.abort();
     };
-    // payloadKey captures payload by value so the effect runs only when edits change.
+    // payloadKey captures payload by value so the effect runs only when edits or retryNonce change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [catalog, payloadKey]);
+  }, [catalog, payloadKey, retryNonce]);
 
-  // Open the guided tour softly on first visit only; never interrupt returning users.
+  // Run rule impact analysis after each successful evaluation; kept mounted across tabs.
   useEffect(() => {
-    if (!catalog || hasCompletedLabTour()) return;
-    const timer = window.setTimeout(() => setTourOpen(true), 250);
+    if (!catalog || !data) return;
+    const ticket = ++impactTicket.current;
+    const controller = new AbortController();
+    const startTimer = window.setTimeout(() => {
+      setImpactLoading(true);
+      setImpactError("");
+      getImpact(payload, controller.signal)
+        .then((response) => {
+          if (ticket !== impactTicket.current) return;
+          setImpactRows(response.rows);
+          setImpactError("");
+        })
+        .catch((reason: unknown) => {
+          if (ticket === impactTicket.current && !(reason instanceof Error && reason.name === "AbortError")) {
+            setImpactError(reason instanceof Error ? reason.message : "Unable to analyze rule impact.");
+          }
+        })
+        .finally(() => {
+          if (ticket === impactTicket.current) setImpactLoading(false);
+        });
+    }, 0);
+    return () => {
+      window.clearTimeout(startTimer);
+      controller.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [catalog, data, payloadKey, impactRetryNonce]);
+
+  // Open the guided tour softly on first visit only; keep banner visible until completed/dismissed.
+  useEffect(() => {
+    if (!catalog) return;
+    if (hasCompletedLabTour()) return;
+    const timer = window.setTimeout(() => {
+      setTourBannerDismissed(false);
+      setTourOpen(true);
+    }, 250);
     return () => window.clearTimeout(timer);
   }, [catalog]);
+
+  const activeRunSet = data ? (data.modified ?? data.baseline) : null;
+
+  const coverageModel = useMemo(
+    () => (catalog && activeRunSet ? buildCoverageModel(catalog.rules, activeRunSet) : null),
+    [catalog, activeRunSet]
+  );
+
+  const coverageGapCount = coverageModel?.gapCount ?? 0;
 
   const retry = () => {
     setError("");
     setSimError("");
-    if (catalog) runEvaluation(payload);
+    if (catalog) setRetryNonce((n) => n + 1);
     else void fetchCatalog();
   };
 
@@ -160,7 +223,13 @@ export default function LabClient() {
 
   const closeTour = () => {
     markLabTourCompleted();
+    setTourBannerDismissed(true);
     setTourOpen(false);
+  };
+
+  const dismissTourBanner = () => {
+    markLabTourCompleted();
+    setTourBannerDismissed(true);
   };
 
   const restartTour = () => {
@@ -168,10 +237,57 @@ export default function LabClient() {
     setTourOpen(true);
   };
 
+  const handleTabKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const idx = TAB_ORDER.indexOf(activeTab);
+    if (event.key === "ArrowRight") {
+      event.preventDefault();
+      selectTab(TAB_ORDER[(idx + 1) % TAB_ORDER.length]);
+    } else if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      selectTab(TAB_ORDER[(idx - 1 + TAB_ORDER.length) % TAB_ORDER.length]);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      selectTab(TAB_ORDER[0]);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      selectTab(TAB_ORDER[TAB_ORDER.length - 1]);
+    }
+  };
+
   return (
     <div className="space-y-4">
+      {/* Dismissible invite banner shown until the v2 tour is finished or dismissed */}
+      {!tourBannerDismissed ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 border border-accent/40 bg-accent/10 px-4 py-2.5 text-xs">
+          <div className="flex min-w-0 items-center gap-2 text-foreground">
+            <Sparkles className="h-4 w-4 shrink-0 text-accent" />
+            <span className="font-medium">New here? Take the 1-minute tour</span>
+            <span className="hidden text-text-muted sm:inline">
+              Walk through rules, metrics, rule impact, coverage heatmap, and incident replay.
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={restartTour}
+              className="inline-flex min-h-[40px] items-center gap-1.5 bg-accent px-3 text-xs font-semibold text-[#14171a] hover:opacity-90 sm:min-h-0 sm:h-7"
+            >
+              <Play className="h-3 w-3 fill-current" />
+              Start tour
+            </button>
+            <button
+              type="button"
+              onClick={dismissTourBanner}
+              className="min-h-[40px] px-2 text-xs text-text-muted hover:text-foreground sm:min-h-0 sm:h-7"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       {/* 1. Header & Application Scope */}
-      <header className="pane p-4 space-y-3" data-tour="lab-header">
+      <header className="pane space-y-3 p-4" data-tour="lab-header">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -194,36 +310,55 @@ export default function LabClient() {
 
           <div className="flex flex-wrap items-center gap-2">
             <button
+              ref={tourButtonRef}
               type="button"
               onClick={restartTour}
-              className="inline-flex h-8 items-center gap-1.5 border border-border bg-background px-2.5 text-xs font-medium text-text-muted hover:border-accent hover:text-foreground"
+              className="inline-flex min-h-[40px] items-center gap-1.5 border border-accent/60 bg-accent/10 px-3 text-xs font-semibold text-accent transition-colors hover:border-accent hover:bg-accent/20 sm:min-h-0 sm:h-8"
             >
-              <HelpCircle className="h-3.5 w-3.5 text-accent" />
+              <Play className="h-3 w-3 fill-current" />
               Take a tour
             </button>
             <button
               type="button"
               onClick={() => setEdits(emptyEdits)}
               disabled={changeCount === 0}
-              className="inline-flex h-8 items-center gap-1.5 border border-border bg-surface-raised px-3 text-xs font-medium text-foreground hover:border-accent disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex min-h-[40px] items-center gap-1.5 border border-border bg-surface-raised px-3 text-xs font-medium text-foreground hover:border-accent disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-0 sm:h-8"
             >
               <RotateCcw className="h-3.5 w-3.5 text-text-muted" />
               Reset defaults
             </button>
-            <button
-              type="button"
+
+            <div
               data-tour="lab-run"
-              onClick={() => runEvaluation(payload)}
-              disabled={running}
-              className="inline-flex h-8 items-center gap-1.5 bg-accent px-3.5 text-xs font-semibold text-[#14171a] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+              role="status"
+              className={`inline-flex min-h-[40px] items-center gap-1.5 border px-3 text-xs font-medium whitespace-nowrap sm:min-h-0 sm:h-8 ${
+                simError
+                  ? "border-severity-high/50 bg-severity-high/10 text-severity-high"
+                  : running
+                    ? "border-accent/40 bg-accent/10 text-accent"
+                    : "border-border bg-background text-text-muted"
+              }`}
             >
               {running ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
+                  Evaluating…
+                </>
+              ) : simError ? (
+                <>
+                  <AlertCircle className="h-3.5 w-3.5" />
+                  Evaluation failed
+                  <button type="button" onClick={retry} className="ml-1 font-semibold underline">
+                    Retry
+                  </button>
+                </>
               ) : (
-                <Play className="h-3.5 w-3.5 fill-current" />
+                <>
+                  <CheckCircle2 className="h-3.5 w-3.5 text-severity-low" />
+                  {lastUpdated ? `Updated ${lastUpdated}` : "Ready"}
+                </>
               )}
-              {running ? "Evaluating…" : "Run evaluation"}
-            </button>
+            </div>
           </div>
         </div>
 
@@ -236,7 +371,7 @@ export default function LabClient() {
               id="lab-application"
               value={effectiveAppId}
               onChange={(event) => setSelectedAppId(event.target.value)}
-              className="h-8 w-full border border-border bg-background px-2.5 text-xs text-foreground focus:border-accent focus:outline-none sm:w-auto sm:min-w-52"
+              className="min-h-[40px] w-full border border-border bg-background px-2.5 text-xs text-foreground focus:border-accent focus:outline-none sm:min-h-0 sm:h-8 sm:w-auto sm:min-w-52"
             >
               <option value="">All applications (global rule library)</option>
               {applications.map((app) => (
@@ -252,7 +387,7 @@ export default function LabClient() {
           <span className="text-[11px] text-text-muted">
             {selectedApp ? (
               <>
-                Replay scoped to <strong className="text-foreground">{selectedApp.name}</strong> ({selectedApp.environment}) · Scenario evaluation is global (no per-app rule overrides in backend).
+                Replay scoped to <strong className="text-foreground">{selectedApp.name}</strong> ({selectedApp.environment}) · Scenario evaluation is global.
               </>
             ) : (
               "Scenario evaluation runs against the global shipped rule library. Changes stay local to this session."
@@ -261,17 +396,45 @@ export default function LabClient() {
         </div>
       </header>
 
-      {/* 2. Primary Workflow: Configure Rules -> Review Results */}
-      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">
-        <RulePanel
-          catalog={catalog}
-          edits={edits}
-          changes={changeCount}
-          onChange={setEdits}
-          onReset={() => setEdits(emptyEdits)}
-        />
+      {/* 2. Two-column Workspace: Single-scroll Left Rail + Tabbed Right Workspace */}
+      <div
+        data-tour="lab-coverage-workspace"
+        className={`grid items-start gap-4 ${
+          activeTab === "coverage"
+            ? "xl:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]"
+            : "xl:grid-cols-[minmax(0,31rem)_minmax(0,1fr)]"
+        }`}
+      >
+        <div className="space-y-3">
+          {/* Keep RulePanel and SandboxChangesCard mounted so edits and local state survive tab switches */}
+          <div hidden={activeTab === "coverage"} className="space-y-3">
+            <RulePanel
+              catalog={catalog}
+              edits={edits}
+              changes={changeCount}
+              onChange={setEdits}
+              onReset={() => setEdits(emptyEdits)}
+            />
+            <SandboxChangesCard
+              catalog={catalog}
+              edits={edits}
+              onChange={setEdits}
+              onResetAll={() => setEdits(emptyEdits)}
+            />
+          </div>
 
-        <div className="min-w-0 space-y-4">
+          {activeTab === "coverage" && coverageModel ? (
+            <CoverageInsights
+              model={coverageModel}
+              focus={coverageFocus}
+              setFocus={setCoverageFocus}
+              changeCount={changeCount}
+              onEditRules={() => selectTab("scenarios")}
+            />
+          ) : null}
+        </div>
+
+        <div className="min-w-0 space-y-3">
           {simError ? (
             <div role="alert" className="flex flex-wrap items-center justify-between gap-2 border border-severity-high/50 bg-surface px-3 py-2 text-xs text-severity-high">
               <span>Evaluation failed: {simError}</span>
@@ -281,57 +444,171 @@ export default function LabClient() {
             </div>
           ) : null}
 
+          {/* Metrics stay visible above tabs */}
           {data ? (
-            <ResultsPanel data={data} running={running} />
+            <MetricsBar baseline={data.baseline.metrics} modified={data.modified?.metrics ?? null} />
           ) : !simError ? (
-            <Skeleton rows={6} />
+            <Skeleton rows={2} />
           ) : null}
 
-          {data && data.baseline.scenarios.length === 0 ? (
-            <EmptyState title="No scenarios" description="The scenario library is empty." />
-          ) : null}
+          {/* Tab bar */}
+          <div
+            role="tablist"
+            aria-label="Detection Lab views"
+            data-tour="lab-tabs"
+            onKeyDown={handleTabKeyDown}
+            className="scroll-shadow-x flex flex-nowrap gap-1 overflow-x-auto whitespace-nowrap border-b border-border [--scroll-shadow-bg:var(--color-background)]"
+          >
+            <TabButton
+              id="scenarios"
+              active={activeTab === "scenarios"}
+              label="Scenarios"
+              badge={data ? String(data.baseline.scenarios.length) : undefined}
+              onClick={() => selectTab("scenarios")}
+            />
+            <TabButton
+              id="impact"
+              active={activeTab === "impact"}
+              label="Rule impact"
+              badge={
+                impactLoading
+                  ? "Analyzing…"
+                  : impactError
+                    ? "Failed"
+                    : impactRows
+                      ? String(impactRows.length)
+                      : undefined
+              }
+              badgeTone={impactError ? "error" : impactLoading ? "accent" : "neutral"}
+              onClick={() => selectTab("impact")}
+            />
+            <TabButton
+              id="coverage"
+              active={activeTab === "coverage"}
+              label="Coverage"
+              badge={
+                activeRunSet
+                  ? coverageGapCount > 0
+                    ? `${coverageGapCount} ${coverageGapCount === 1 ? "gap" : "gaps"}`
+                    : "0 gaps"
+                  : undefined
+              }
+              badgeTone={activeRunSet && coverageGapCount > 0 ? "warn" : "ok"}
+              onClick={() => selectTab("coverage")}
+            />
+            <TabButton
+              id="replay"
+              active={activeTab === "replay"}
+              label="Incident replay"
+              onClick={() => selectTab("replay")}
+            />
+          </div>
 
-          {/* 3. Secondary / Advanced Tools (Progressive Disclosure) */}
-          <div className="space-y-2" data-tour="lab-advanced">
-            <details className="pane group">
-              <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-sm font-semibold text-foreground hover:bg-surface-raised">
-                <span>
-                  Stored incident replay
-                  <span className="ml-2 text-xs font-normal text-text-muted">
-                    {selectedApp ? `Scoped to ${selectedApp.name}` : "Re-score a real incident read-only"}
-                  </span>
-                </span>
-                <ChevronDown className="h-4 w-4 text-text-muted transition-transform group-open:rotate-180" />
-              </summary>
-              <div className="border-t border-border">
-                <ReplayPanel
-                  key={effectiveAppId || "all"}
-                  overrides={payload}
-                  applicationId={effectiveAppId || undefined}
-                  applicationName={selectedApp?.name}
-                />
-              </div>
-            </details>
+          {/* All panels stay mounted so requests and state survive tab switches */}
+          <div role="tabpanel" id="panel-scenarios" aria-labelledby="tab-scenarios" hidden={activeTab !== "scenarios"}>
+            {data ? (
+              <ResultsPanel data={data} running={running} />
+            ) : !simError ? (
+              <Skeleton rows={6} />
+            ) : null}
+            {data && data.baseline.scenarios.length === 0 ? (
+              <EmptyState title="No scenarios" description="The scenario library is empty." />
+            ) : null}
+          </div>
 
-            <details className="pane group">
-              <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-sm font-semibold text-foreground hover:bg-surface-raised">
-                <span>
-                  Rule ablation
-                  <span className="ml-2 text-xs font-normal text-text-muted">
-                    See which rules uniquely catch each attack scenario
-                  </span>
-                </span>
-                <ChevronDown className="h-4 w-4 text-text-muted transition-transform group-open:rotate-180" />
-              </summary>
-              <div className="border-t border-border">
-                <AblationPanel />
-              </div>
-            </details>
+          <div role="tabpanel" id="panel-impact" aria-labelledby="tab-impact" hidden={activeTab !== "impact"}>
+            <ImpactPanel
+              rows={impactRows}
+              loading={impactLoading}
+              error={impactError}
+              onRetry={() => setImpactRetryNonce((n) => n + 1)}
+            />
+          </div>
+
+          <div role="tabpanel" id="panel-coverage" aria-labelledby="tab-coverage" hidden={activeTab !== "coverage"}>
+            {coverageModel ? (
+              <CoverageMatrix
+                model={coverageModel}
+                focus={coverageFocus}
+                setFocus={setCoverageFocus}
+                isModified={data?.modified !== null}
+              />
+            ) : (
+              <Skeleton rows={6} />
+            )}
+          </div>
+
+          <div role="tabpanel" id="panel-replay" aria-labelledby="tab-replay" hidden={activeTab !== "replay"} className="pane" data-tour="lab-replay">
+            <ReplayPanel
+              key={effectiveAppId || "all"}
+              overrides={payload}
+              applicationId={effectiveAppId || undefined}
+              applicationName={selectedApp?.name}
+            />
           </div>
         </div>
       </div>
 
-      <LabTour key={tourKey} open={tourOpen} onFinish={closeTour} onSkip={closeTour} />
+      <LabTour
+        key={tourKey}
+        open={tourOpen}
+        onFinish={closeTour}
+        onSkip={closeTour}
+        onSelectTab={selectTab}
+        returnFocusRef={tourButtonRef}
+      />
     </div>
+  );
+}
+
+function TabButton({
+  id,
+  active,
+  label,
+  badge,
+  badgeTone = "neutral",
+  onClick,
+}: {
+  id: LabTab;
+  active: boolean;
+  label: string;
+  badge?: string;
+  badgeTone?: "neutral" | "accent" | "warn" | "error" | "ok";
+  onClick: () => void;
+}) {
+  const toneClass =
+    badgeTone === "error"
+      ? "border-severity-critical/50 bg-severity-critical/10 text-severity-critical"
+      : badgeTone === "warn"
+        ? "border-severity-medium/50 bg-severity-medium/10 text-severity-medium"
+        : badgeTone === "accent"
+          ? "border-accent/50 bg-accent/10 text-accent"
+          : badgeTone === "ok"
+            ? "border-severity-low/50 bg-severity-low/10 text-severity-low"
+            : "border-border bg-background text-text-muted";
+
+  return (
+    <button
+      id={`tab-${id}`}
+      type="button"
+      role="tab"
+      aria-selected={active}
+      aria-controls={`panel-${id}`}
+      tabIndex={active ? 0 : -1}
+      onClick={onClick}
+      className={`inline-flex min-h-[40px] shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-3 py-2 text-xs font-semibold transition-colors sm:min-h-0 ${
+        active
+          ? "border-accent bg-surface text-accent"
+          : "border-transparent text-text-muted hover:bg-surface-raised/60 hover:text-foreground"
+      }`}
+    >
+      <span>{label}</span>
+      {badge ? (
+        <span className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-[10px] leading-none ${toneClass}`}>
+          {badgeTone === "ok" ? <CheckCircle2 className="h-2.5 w-2.5" /> : null}
+          {badge}
+        </span>
+      ) : null}
+    </button>
   );
 }

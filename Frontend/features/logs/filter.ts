@@ -1,4 +1,5 @@
-import type { LogFilters, LogRecord } from "./types";
+import { LEVEL_RISK_RANGES } from "./format";
+import type { LogFilters, TimeRangePreset } from "./types";
 
 export const defaultLogFilters: LogFilters = {
   search: "",
@@ -6,67 +7,28 @@ export const defaultLogFilters: LogFilters = {
   application: "ALL",
   event: "ALL",
   user: "ALL",
+  ip: "ALL",
+  timeRange: "all",
 };
 
-export function filterLogs(records: LogRecord[], filters: LogFilters) {
-  const query = filters.search.trim().toLowerCase();
-
-  return records.filter((record) => {
-    const matchesSearch =
-      !query ||
-      [
-        record.id,
-        record.timestamp,
-        record.level,
-        record.userId ?? "",
-        record.userLabel,
-        record.ip ?? "",
-        record.applicationName,
-        record.applicationId,
-        record.event,
-        record.eventType,
-        record.sentence,
-      ]
-        .join(" ")
-        .toLowerCase()
-        .includes(query);
-
-    const matchesLevel = filters.level === "ALL" || record.level === filters.level;
-    const matchesApplication =
-      filters.application === "ALL" || record.applicationId === filters.application;
-    const matchesEvent = filters.event === "ALL" || record.eventType === filters.event;
-    const matchesUser = filters.user === "ALL" || record.userId === filters.user;
-
-    return matchesSearch && matchesLevel && matchesApplication && matchesEvent && matchesUser;
-  });
+export function timeRangeToSince(preset: TimeRangePreset, nowMs = Date.now()): string | undefined {
+  if (preset === "1h") return new Date(nowMs - 60 * 60 * 1000).toISOString();
+  if (preset === "24h") return new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
+  if (preset === "7d") return new Date(nowMs - 7 * 24 * 60 * 60 * 1000).toISOString();
+  return undefined;
 }
 
-export function getFilterOptions(records: LogRecord[]) {
-  const appMap = new Map<string, string>();
-  const eventMap = new Map<string, string>();
-  const userMap = new Map<string, string>();
-
-  for (const record of records) {
-    if (record.applicationId && !appMap.has(record.applicationId)) {
-      appMap.set(record.applicationId, record.applicationName);
-    }
-    if (record.eventType && !eventMap.has(record.eventType)) {
-      eventMap.set(record.eventType, record.event);
-    }
-    if (record.userId && !userMap.has(record.userId)) {
-      userMap.set(record.userId, record.userLabel);
-    }
-  }
-
+export function filtersToServerParams(filters: LogFilters, debouncedQuery?: string) {
+  const levelRange = filters.level === "ALL" ? undefined : LEVEL_RISK_RANGES[filters.level];
+  const rawQuery = (debouncedQuery ?? filters.search).trim();
   return {
-    applications: Array.from(appMap.entries())
-      .sort(([, a], [, b]) => a.localeCompare(b))
-      .map(([value, label]) => ({ value, label })),
-    events: Array.from(eventMap.entries())
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([value, label]) => ({ value, label })),
-    users: Array.from(userMap.entries())
-      .sort(([, a], [, b]) => a.localeCompare(b))
-      .map(([value, label]) => ({ value, label })),
+    eventType: filters.event === "ALL" ? undefined : filters.event,
+    applicationId: filters.application === "ALL" ? undefined : filters.application,
+    userIdentifier: filters.user === "ALL" ? undefined : filters.user,
+    ipAddress: filters.ip === "ALL" ? undefined : filters.ip,
+    since: timeRangeToSince(filters.timeRange),
+    minRisk: levelRange?.min,
+    maxRisk: levelRange?.max,
+    q: rawQuery.length >= 2 ? rawQuery : undefined,
   };
 }

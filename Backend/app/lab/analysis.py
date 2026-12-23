@@ -1,13 +1,18 @@
 from __future__ import annotations
 
-from functools import lru_cache
+import json
+from collections import OrderedDict
+from dataclasses import asdict, replace
 from typing import Any
 
+from app.lab.catalog import RULE_INFO
 from app.lab.scenarios import BY_ID, DEFAULT_BASE_TIME, SCENARIOS, Scenario, build_events
 from app.lab.simulator import SimulationResult, simulate
 from app.risk.rules import DEFAULT_CONFIG, RULES, RuleConfig
 
 SEVERITY_ORDER = {None: 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
+_IMPACT_CACHE_MAX = 32
+_IMPACT_CACHE: OrderedDict[tuple[str, int], list[dict[str, Any]]] = OrderedDict()
 
 
 def select(scenario_ids: list[str] | None) -> list[Scenario]:
@@ -86,24 +91,103 @@ def compare(baseline: dict[str, Any], modified: dict[str, Any]) -> list[dict[str
     return changes
 
 
-@lru_cache(maxsize=8)
-def ablation(default_min_score: int) -> list[dict[str, Any]]:
-    """Switch each rule off, one at a time, and report which scenarios change."""
-    from dataclasses import replace
+def _config_cache_key(config: RuleConfig, default_min_score: int) -> tuple[str, int]:
+    raw = asdict(config)
+    raw["disabled_rules"] = sorted(config.disabled_rules)
+    return (json.dumps(raw, sort_keys=True, default=str, separators=(",", ":")), default_min_score)
 
-    baseline = run_library(DEFAULT_CONFIG, default_min_score)
-    rows = []
+
+def rule_impact(config: RuleConfig, default_min_score: int) -> list[dict[str, Any]]:
+    """Evaluate the impact of disabling each rule individually against ``config``."""
+    key = _config_cache_key(config, default_min_score)
+    cached = _IMPACT_CACHE.get(key)
+    if cached is not None:
+        _IMPACT_CACHE.move_to_end(key)
+        return cached
+
+    baseline = run_library(config, default_min_score)
+    scenarios = baseline["scenarios"]
+    rows: list[dict[str, Any]] = []
+
     for rule_id in RULES:
-        off = replace(DEFAULT_CONFIG, disabled_rules=frozenset({rule_id}))
+        name = RULE_INFO.get(rule_id, (rule_id, ""))[0]
+        scenarios_fired = sum(1 for scenario in scenarios if rule_id in scenario["fired_rules"])
+        fires_in_library = scenarios_fired > 0
+        events_affected = sum(
+            1
+            for scenario in scenarios
+            for event in scenario["timeline"]
+            for fired in event["fired"]
+            if fired["rule_id"] == rule_id
+        )
+        points_contributed = sum(
+            item["points"]
+            for scenario in scenarios
+            for item in scenario["rules"]
+            if item["rule_id"] == rule_id
+        )
+
+        if rule_id in config.disabled_rules:
+            rows.append({
+                "rule_id": rule_id,
+                "name": name,
+                "already_disabled": True,
+                "fires_in_library": False,
+                "scenarios_fired": 0,
+                "events_affected": 0,
+                "points_contributed": 0,
+                "scenarios_changed": 0,
+                "malicious_missed": [],
+                "severity_lowered": [],
+                "false_positives_removed": [],
+                "changes_outcome": False,
+                "role": "no effect in this library",
+            })
+            continue
+
+        off = replace(config, disabled_rules=config.disabled_rules | frozenset({rule_id}))
         modified = run_library(off, default_min_score)
         changes = compare(baseline, modified)
+        malicious_missed = [
+            c["name"] for c in changes
+            if c["label"] == "malicious" and c["before"]["detected"] and not c["after"]["detected"]
+        ]
+        severity_lowered = [
+            c["name"] for c in changes
+            if c["direction"] == "down" and c["after"]["detected"]
+        ]
+        false_positives_removed = [
+            c["name"] for c in changes
+            if c["label"] == "benign" and c["before"]["detected"] and not c["after"]["detected"]
+        ]
+        role = (
+            "critical"
+            if malicious_missed
+            else ("tunes severity" if changes else "no effect in this library")
+        )
         rows.append({
             "rule_id": rule_id,
+            "name": name,
+            "already_disabled": False,
+            "fires_in_library": fires_in_library,
+            "scenarios_fired": scenarios_fired,
+            "events_affected": events_affected,
+            "points_contributed": points_contributed,
             "scenarios_changed": len(changes),
-            "malicious_missed": [c["name"] for c in changes if c["label"] == "malicious" and c["before"]["detected"] and not c["after"]["detected"]],
-            "severity_lowered": [c["name"] for c in changes if c["direction"] == "down" and c["after"]["detected"]],
-            "false_positives_removed": [c["name"] for c in changes if c["label"] == "benign" and c["before"]["detected"] and not c["after"]["detected"]],
-            "role": "critical" if any(c["label"] == "malicious" and c["before"]["detected"] and not c["after"]["detected"] for c in changes)
-            else ("tunes severity" if changes else "no effect in this library"),
+            "malicious_missed": malicious_missed,
+            "severity_lowered": severity_lowered,
+            "false_positives_removed": false_positives_removed,
+            "changes_outcome": bool(malicious_missed or false_positives_removed),
+            "role": role,
         })
+
+    _IMPACT_CACHE[key] = rows
+    while len(_IMPACT_CACHE) > _IMPACT_CACHE_MAX:
+        _IMPACT_CACHE.popitem(last=False)
     return rows
+
+
+def ablation(default_min_score: int) -> list[dict[str, Any]]:
+    """Backward-compatible default-config ablation returning the original row keys."""
+    legacy_keys = ("rule_id", "scenarios_changed", "malicious_missed", "severity_lowered", "false_positives_removed", "role")
+    return [{k: row[k] for k in legacy_keys} for row in rule_impact(DEFAULT_CONFIG, default_min_score)]

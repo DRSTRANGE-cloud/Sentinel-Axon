@@ -40,3 +40,26 @@ class EventResponse(BaseModel):
 class EventListResponse(BaseModel):
     events: List[EventResponse]
     total: int
+
+
+class UserFacet(BaseModel):
+    user_identifier: str
+    label: Optional[str] = None
+    count: int
+    last_seen: datetime
+
+
+class EventTypeFacet(BaseModel):
+    event_type: str
+    count: int
+
+
+class IpFacet(BaseModel):
+    ip_address: str
+    count: int
+
+
+class EventFacetsResponse(BaseModel):
+    users: List[UserFacet]
+    event_types: List[EventTypeFacet]
+    ips: List[IpFacet]

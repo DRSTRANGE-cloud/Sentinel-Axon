@@ -1,5 +1,5 @@
 import { apiJson, type ApiRequestInit } from "@/lib/api-client";
-import type { AblationRow, Catalog, OverridesPayload, ReplayResponse, SimulateResponse } from "./types";
+import type { Catalog, ImpactRow, OverridesPayload, ReplayResponse, SimulateResponse } from "./types";
 
 const json = { "Content-Type": "application/json" };
 
@@ -13,7 +13,13 @@ export const simulate = (overrides: OverridesPayload | null, signal?: AbortSigna
     signal,
   });
 
-export const getAblation = () => apiJson<{ rows: AblationRow[] }>("/v1/lab/ablation");
+export const getImpact = (overrides: OverridesPayload | null, signal?: AbortSignal) =>
+  apiJson<{ rows: ImpactRow[] }>("/v1/lab/impact", {
+    method: "POST",
+    headers: json,
+    body: JSON.stringify(overrides ? { overrides } : {}),
+    signal,
+  });
 
 export const replayIncident = (incidentId: string, overrides: OverridesPayload | null) =>
   apiJson<ReplayResponse>(`/v1/lab/incidents/${encodeURIComponent(incidentId)}/replay`, {

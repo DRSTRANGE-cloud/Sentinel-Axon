@@ -10,7 +10,8 @@ from app.core.security import hash_api_key, secrets_match
 from app.models.application import Application
 from app.models.event import Event
 from app.repositories.application_repository import get_application
-from app.schemas.event import EventCreate, EventListResponse, EventResponse
+from app.repositories.event_repository import event_facets, list_events
+from app.schemas.event import EventCreate, EventFacetsResponse, EventListResponse, EventResponse
 from app.services.event_ingestion import ingest_event
 
 router = APIRouter(prefix="/v1/events", tags=["Events"])
@@ -51,28 +52,49 @@ def get_events(
     user_identifier: str | None = None,
     ip_address: str | None = None,
     since: datetime | None = None,
+    until: datetime | None = None,
+    min_risk: Annotated[int | None, Query(ge=0)] = None,
+    max_risk: Annotated[int | None, Query(ge=0)] = None,
+    q: Annotated[str | None, Query(min_length=2, max_length=100)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
-    query = db.query(Event).join(Application, Event.application_id == Application.id)
-    if workspace_id:
-        query = query.filter(Application.workspace_id == workspace_id)
-    if application_id:
-        query = query.filter(Event.application_id == application_id)
-    if event_type:
-        query = query.filter(Event.event_type == event_type)
-    if user_identifier:
-        query = query.filter(Event.user_identifier == user_identifier)
-    if ip_address:
-        normalized_ip = normalize_ip(ip_address)
-        if normalized_ip is None:
-            return EventListResponse(events=[], total=0)
-        query = query.filter(Event.ip_address == normalized_ip)
-    if since:
-        query = query.filter(Event.created_at >= since)
-    total = query.count()
-    events = query.order_by(Event.created_at.desc()).offset(offset).limit(limit).all()
+    events, total = list_events(
+        db,
+        workspace_id=workspace_id,
+        application_id=application_id,
+        event_type=event_type,
+        user_identifier=user_identifier,
+        ip_address=ip_address,
+        since=since,
+        until=until,
+        min_risk=min_risk,
+        max_risk=max_risk,
+        q=q,
+        limit=limit,
+        offset=offset,
+    )
     return EventListResponse(events=events, total=total)
+
+
+@router.get("/facets", response_model=EventFacetsResponse)
+def get_event_facets(
+    db: DbSession,
+    _analyst: Analyst,
+    workspace_id: UUID | None = None,
+    application_id: UUID | None = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+):
+    return EventFacetsResponse(
+        **event_facets(
+            db,
+            workspace_id=workspace_id,
+            application_id=application_id,
+            since=since,
+            until=until,
+        )
+    )
 
 
 @router.get("/{event_id}", response_model=EventResponse)

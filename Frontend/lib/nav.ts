@@ -1,4 +1,4 @@
-import { Activity, Boxes, FileText, FlaskConical, ShieldAlert } from "lucide-react";
+import { Activity, FileText, FlaskConical, ShieldAlert } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
 export interface NavItem {
@@ -13,7 +13,6 @@ export const navItems: NavItem[] = [
   { href: "/incidents", label: "Incidents", icon: ShieldAlert, enabled: true },
   { href: "/logs", label: "Logs", icon: FileText, enabled: true },
   { href: "/lab", label: "Detection Lab", icon: FlaskConical, enabled: true },
-  { href: "/applications", label: "Applications", icon: Boxes, enabled: true },
 ];
 
 export function getFirstEnabledNavItem() {

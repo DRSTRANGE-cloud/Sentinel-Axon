@@ -50,7 +50,7 @@ export function LogsPagination({
               aria-label="Events per page"
               value={pageSize}
               onChange={(event) => onPageSizeChange(Number(event.target.value))}
-              className="h-7 border border-border bg-background px-1.5 font-mono text-[11px] text-foreground focus:border-accent focus:outline-none"
+              className="min-h-[40px] border border-border bg-background px-1.5 font-mono text-[11px] text-foreground focus:border-accent focus:outline-none sm:min-h-0 sm:h-7"
             >
               {PAGE_SIZE_OPTIONS.map((size) => (
                 <option key={size} value={size}>
@@ -66,7 +66,7 @@ export function LogsPagination({
             type="button"
             onClick={() => onPageChange(page - 1)}
             disabled={page <= 1}
-            className="inline-flex h-7 items-center gap-1 border-r border-border px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-raised disabled:cursor-not-allowed disabled:text-text-muted disabled:opacity-50"
+            className="inline-flex min-h-[40px] items-center gap-1 border-r border-border px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-raised disabled:cursor-not-allowed disabled:text-text-muted disabled:opacity-50 sm:min-h-0 sm:h-7"
             aria-label="Previous logs page"
           >
             <ChevronLeft className="h-3.5 w-3.5" />
@@ -79,7 +79,7 @@ export function LogsPagination({
             type="button"
             onClick={() => onPageChange(page + 1)}
             disabled={page >= safePageCount || total === 0}
-            className="inline-flex h-7 items-center gap-1 border-l border-border px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-raised disabled:cursor-not-allowed disabled:text-text-muted disabled:opacity-50"
+            className="inline-flex min-h-[40px] items-center gap-1 border-l border-border px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-surface-raised disabled:cursor-not-allowed disabled:text-text-muted disabled:opacity-50 sm:min-h-0 sm:h-7"
             aria-label="Next logs page"
           >
             Next

@@ -63,7 +63,7 @@ def _parse_duration_seconds(text: str) -> float | None:
         minutes_str, value_str, unit = compound.groups()
         value = float(value_str)
         total = value / 1000.0 if unit.lower() == "ms" else value
-        if minutes_str is not None and unit.lower() == "s":
+        if minutes_str is not None:
             total += float(minutes_str) * 60.0
         return total
     parts = _DURATION_PART_RE.findall(text)

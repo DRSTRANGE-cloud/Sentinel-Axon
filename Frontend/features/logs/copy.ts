@@ -1,5 +1,5 @@
-import { fetchEventLogs } from "./api";
-import { filterLogs } from "./filter";
+import { fetchEventLogsPage } from "./api";
+import { filtersToServerParams } from "./filter";
 import { shortUserId } from "./format";
 import type { LogFilters, LogRecord } from "./types";
 
@@ -29,25 +29,26 @@ export async function fetchAllMatchingLogs(params: {
   const collected: LogRecord[] = [];
   let offset = 0;
   let total = Infinity;
-
-  const eventType = params.filters.event === "ALL" ? undefined : params.filters.event;
-  const applicationId = params.filters.application === "ALL" ? undefined : params.filters.application;
-  const userIdentifier = params.filters.user === "ALL" ? undefined : params.filters.user;
+  const serverParams = filtersToServerParams(params.filters);
 
   while (collected.length < MAX_COPY_ROWS && offset < total) {
     const batchSize = Math.min(PAGE_LIMIT, MAX_COPY_ROWS - collected.length);
-    const page = await fetchEventLogs(batchSize, offset, eventType, applicationId, userIdentifier, params.appNames);
+    const page = await fetchEventLogsPage({
+      ...serverParams,
+      limit: batchSize,
+      offset,
+      appNames: params.appNames,
+    });
     total = page.total;
     if (!page.logs.length) break;
     collected.push(...page.logs);
     offset += page.logs.length;
   }
 
-  const filtered = filterLogs(collected, params.filters);
   const truncated = total > MAX_COPY_ROWS && collected.length >= MAX_COPY_ROWS;
   return {
-    logs: filtered,
-    totalMatching: total === Infinity ? filtered.length : total,
+    logs: collected,
+    totalMatching: total === Infinity ? collected.length : total,
     truncated,
   };
 }

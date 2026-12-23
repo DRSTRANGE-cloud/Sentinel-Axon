@@ -9,7 +9,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { RefreshButton } from "@/components/ui/RefreshButton";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { describeEvent, userLabel } from "@/features/logs/format";
+import { describeEvent, ipDisplay, userLabel } from "@/features/logs/format";
 
 export default function ForensicsView() {
   return <Suspense fallback={<Skeleton rows={7} />}><ForensicsContent /></Suspense>;
@@ -165,13 +165,16 @@ function ForensicsContent() {
             <tbody>
               {events.map((event) => {
                 const activity = formatActivity(event);
+                const ip = ipDisplay(event.ipAddress);
                 return (
                   <tr key={event.id} className="border-t border-border">
                     <td className="whitespace-nowrap px-3 py-2 font-mono">{event.timestamp}</td>
                     <td className="px-3 py-2">{activity.sentence}</td>
                     <td className="px-3 py-2 font-mono">{event.riskPoints}</td>
                     <td className="px-3 py-2">{activity.user}</td>
-                    <td className="px-3 py-2 font-mono">{event.ipAddress ?? "Not provided"}</td>
+                    <td className={`px-3 py-2 font-mono ${ip.note ? "italic text-text-muted" : ""}`} title={ip.note ?? undefined}>
+                      {event.ipAddress ? ip.text : "Not provided"}
+                    </td>
                     <td className="px-3 py-2">{event.deviceName || "Not provided"}</td>
                     <td className="px-3 py-2">{event.location || "Not provided"}</td>
                   </tr>

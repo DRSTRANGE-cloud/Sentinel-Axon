@@ -53,10 +53,10 @@ function Stat({
   );
 }
 
-function MetricsBar({ baseline, modified }: { baseline: Metrics; modified: Metrics | null }) {
+export function MetricsBar({ baseline, modified }: { baseline: Metrics; modified: Metrics | null }) {
   const now = modified ?? baseline;
   return (
-    <section aria-label="Evaluation summary" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <section aria-label="Evaluation summary" data-tour="lab-metrics" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
       <Stat
         label="Detected (recall)"
         hint="Attack scenarios caught"
@@ -123,7 +123,7 @@ function OutcomeCell({ outcome }: { outcome: Outcome }) {
 
 function Timeline({ outcome }: { outcome: Outcome }) {
   return (
-    <table className="w-full min-w-[540px] text-xs">
+    <table className="w-full min-w-[600px] text-xs">
       <thead>
         <tr className="text-left text-[10px] uppercase tracking-wider text-text-muted">
           {["Offset", "Event", "User", "IP", "Rules fired"].map((name) => (
@@ -164,9 +164,7 @@ export function ResultsPanel({ data, running }: { data: SimulateResponse; runnin
 
   return (
     <div className="space-y-3" aria-busy={running} data-tour="lab-results">
-      <MetricsBar baseline={data.baseline.metrics} modified={data.modified?.metrics ?? null} />
-
-      <section className="pane overflow-x-auto" aria-label="Scenario results">
+      <section className="pane" aria-label="Scenario results">
         <div className="pane-header flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
           <div>
             <h2 className="text-sm font-semibold">Scenario results</h2>
@@ -185,74 +183,76 @@ export function ResultsPanel({ data, running }: { data: SimulateResponse; runnin
           )}
         </div>
 
-        <table className="w-full min-w-[720px] text-left text-sm">
-          <thead className="border-b border-border bg-[#0f1318] text-[10px] font-bold uppercase tracking-wider text-text-muted">
-            <tr>
-              <th className="px-4 py-2">Scenario</th>
-              <th className="px-3 py-2">Deployed</th>
-              <th className="px-3 py-2">{tuned ? "Sandbox" : "Sandbox (same)"}</th>
-              <th className="px-4 py-2">Outcome</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[#252b32]">
-            {data.baseline.scenarios.map((base, index) => {
-              const now = data.modified?.scenarios[index] ?? base;
-              const view = verdict(base, now);
-              const expanded = open === base.id;
-              const deltaChanged = base.score !== now.score || base.detected !== now.detected;
-              return (
-                <Fragment key={base.id}>
-                  <tr className={`align-middle transition-colors ${deltaChanged ? "bg-severity-medium/5" : "bg-surface hover:bg-surface-raised"}`}>
-                    <td className="px-4 py-2.5">
-                      <button
-                        type="button"
-                        aria-expanded={expanded}
-                        onClick={() => setOpen(expanded ? null : base.id)}
-                        className="flex items-start gap-2 text-left hover:text-accent"
-                      >
-                        {expanded ? (
-                          <ChevronDown className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
-                        ) : (
-                          <ChevronRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-text-muted" />
-                        )}
-                        <span>
-                          <span className="text-xs font-semibold text-foreground">{base.name}</span>
-                          <span className="ml-2 rounded-sm border border-border px-1.5 py-0.5 font-mono text-[10px] uppercase text-text-muted">
-                            {base.label}
+        <div className="scroll-shadow-x overflow-x-auto">
+          <table className="w-full min-w-[760px] text-left text-sm">
+            <thead className="border-b border-border bg-[#0f1318] text-[10px] font-bold uppercase tracking-wider text-text-muted">
+              <tr>
+                <th className="px-4 py-2">Scenario</th>
+                <th className="px-3 py-2">Deployed</th>
+                <th className="px-3 py-2">{tuned ? "Sandbox" : "Sandbox (same)"}</th>
+                <th className="px-4 py-2">Outcome</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#252b32]">
+              {data.baseline.scenarios.map((base, index) => {
+                const now = data.modified?.scenarios[index] ?? base;
+                const view = verdict(base, now);
+                const expanded = open === base.id;
+                const deltaChanged = base.score !== now.score || base.detected !== now.detected;
+                return (
+                  <Fragment key={base.id}>
+                    <tr className={`align-middle transition-colors ${deltaChanged ? "bg-severity-medium/5" : "bg-surface hover:bg-surface-raised"}`}>
+                      <td className="px-4 py-2.5">
+                        <button
+                          type="button"
+                          aria-expanded={expanded}
+                          onClick={() => setOpen(expanded ? null : base.id)}
+                          className="flex items-start gap-2 text-left hover:text-accent"
+                        >
+                          {expanded ? (
+                            <ChevronDown className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent" />
+                          ) : (
+                            <ChevronRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-text-muted" />
+                          )}
+                          <span>
+                            <span className="text-xs font-semibold text-foreground">{base.name}</span>
+                            <span className="ml-2 rounded-sm border border-border px-1.5 py-0.5 font-mono text-[10px] uppercase text-text-muted">
+                              {base.label}
+                            </span>
                           </span>
-                        </span>
-                      </button>
-                      {expanded ? (
-                        <div className="mt-1.5 max-w-lg pl-5 text-xs text-text-muted">
-                          <p>{base.description}</p>
-                          {base.known_limitation ? (
-                            <p className="mt-1 text-severity-medium">{base.known_limitation}</p>
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <OutcomeCell outcome={base} />
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <OutcomeCell outcome={now} />
-                    </td>
-                    <td className={`px-4 py-2.5 text-xs font-semibold whitespace-nowrap ${view.tone}`}>
-                      {view.text}
-                    </td>
-                  </tr>
-                  {expanded ? (
-                    <tr className="bg-surface-raised/60">
-                      <td colSpan={4} className="overflow-x-auto px-3 py-2">
-                        <Timeline outcome={now} />
+                        </button>
+                        {expanded ? (
+                          <div className="mt-1.5 max-w-lg pl-5 text-xs text-text-muted">
+                            <p>{base.description}</p>
+                            {base.known_limitation ? (
+                              <p className="mt-1 text-severity-medium">{base.known_limitation}</p>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <OutcomeCell outcome={base} />
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <OutcomeCell outcome={now} />
+                      </td>
+                      <td className={`px-4 py-2.5 text-xs font-semibold whitespace-nowrap ${view.tone}`}>
+                        {view.text}
                       </td>
                     </tr>
-                  ) : null}
-                </Fragment>
-              );
-            })}
-          </tbody>
-        </table>
+                    {expanded ? (
+                      <tr className="bg-surface-raised/60">
+                        <td colSpan={4} className="scroll-shadow-x overflow-x-auto px-3 py-2">
+                          <Timeline outcome={now} />
+                        </td>
+                      </tr>
+                    ) : null}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       </section>
 
       <p className="text-[11px] text-text-muted">

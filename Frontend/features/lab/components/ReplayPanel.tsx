@@ -140,7 +140,7 @@ export function ReplayPanel({
             setReplayError("");
           }}
           disabled={loadingList || !options?.length}
-          className="min-w-0 w-full border border-border bg-background px-2.5 py-1.5 text-sm text-foreground focus:border-accent focus:outline-none disabled:opacity-60 sm:min-w-64 sm:flex-1"
+          className="min-h-[40px] min-w-0 w-full border border-border bg-background px-2.5 py-1.5 text-sm text-foreground focus:border-accent focus:outline-none disabled:opacity-60 sm:min-h-0 sm:min-w-64 sm:flex-1"
         >
           <option value="">
             {loadingList
@@ -161,7 +161,7 @@ export function ReplayPanel({
           type="button"
           onClick={run}
           disabled={!selected || loadingReplay || loadingList}
-          className="border border-border bg-background px-3 py-1.5 text-xs font-semibold text-accent enabled:hover:border-accent disabled:cursor-not-allowed disabled:text-text-muted"
+          className="min-h-[40px] border border-border bg-background px-3 py-1.5 text-xs font-semibold text-accent enabled:hover:border-accent disabled:cursor-not-allowed disabled:text-text-muted sm:min-h-0"
         >
           {loadingReplay ? "Replaying…" : "Replay"}
         </button>

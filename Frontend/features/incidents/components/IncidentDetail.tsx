@@ -140,22 +140,37 @@ export default function IncidentDetail({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   const [reportError, setReportError] = useState("");
   const activeRunRef = useRef<string | null>(null);
+  const mountedRef = useRef(true);
+  const loadTicketRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadTicketRef.current += 1;
+    };
+  }, []);
 
   const load = useCallback(async () => {
+    const ticket = ++loadTicketRef.current;
     setLoading(true);
     try {
       const [incidentData, investigationData] = await Promise.all([
         fetchIncident(id),
         fetchInvestigation(id),
       ]);
+      if (!mountedRef.current || ticket !== loadTicketRef.current) return;
       setIncident(incidentData);
       setInvestigation(investigationData);
       activeRunRef.current = investigationData.run_id;
       setLoadError("");
     } catch (e) {
+      if (!mountedRef.current || ticket !== loadTicketRef.current) return;
       setLoadError(e instanceof Error ? e.message : "Unable to load incident.");
     } finally {
-      setLoading(false);
+      if (mountedRef.current && ticket === loadTicketRef.current) {
+        setLoading(false);
+      }
     }
   }, [id]);
 
@@ -189,13 +204,14 @@ export default function IncidentDetail({ id }: { id: string }) {
   useEffect(() => {
     if (!running || !investigation?.run_id) return;
     const expectedRunId = investigation.run_id;
+    let live = true;
     let inFlight = false;
     const poll = () => {
       if (document.hidden || inFlight) return;
       inFlight = true;
       fetchInvestigation(id)
         .then((latest) => {
-          if (activeRunRef.current === expectedRunId && latest.run_id === expectedRunId) {
+          if (live && activeRunRef.current === expectedRunId && latest.run_id === expectedRunId) {
             setInvestigation(latest);
           }
         })
@@ -205,7 +221,10 @@ export default function IncidentDetail({ id }: { id: string }) {
         });
     };
     const timer = window.setInterval(poll, 2000);
-    return () => window.clearInterval(timer);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
   }, [id, running, investigation?.run_id]);
 
   async function investigate(force = false) {
@@ -302,7 +321,7 @@ export default function IncidentDetail({ id }: { id: string }) {
             value={incident.status || "open"}
             onChange={(e) => void statusChange(e.target.value)}
             disabled={busy}
-            className="border border-border bg-background px-2 py-1 text-sm"
+            className="min-h-[40px] border border-border bg-background px-2 py-1 text-sm sm:min-h-0"
           >
             {["open", "investigating", "resolved", "false_positive"].map((x) => (
               <option key={x}>{x}</option>
@@ -336,7 +355,7 @@ export default function IncidentDetail({ id }: { id: string }) {
       <section className="pane overflow-hidden">
         <h3 className="pane-header px-4 py-3 font-semibold">Attack timeline and evidence</h3>
         {incident.linked_events?.length ? (
-          <div className="overflow-x-auto">
+          <div className="scroll-shadow-x overflow-x-auto">
             <table className="w-full min-w-[700px] text-left text-xs">
               <thead>
                 <tr>
@@ -392,7 +411,7 @@ export default function IncidentDetail({ id }: { id: string }) {
                 type="button"
                 disabled={busy || running}
                 onClick={() => void investigate(false)}
-                className="min-h-9 bg-agent px-3 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                className="min-h-[40px] bg-agent px-3 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50 sm:min-h-9"
               >
                 {running ? "Investigating…" : "Retry from failed stage"}
               </button>
@@ -401,7 +420,7 @@ export default function IncidentDetail({ id }: { id: string }) {
                 type="button"
                 disabled={busy || running}
                 onClick={() => void investigate(true)}
-                className="min-h-9 border border-agent px-3 py-2 text-xs font-semibold text-agent transition-colors hover:bg-agent/10 disabled:opacity-50"
+                className="min-h-[40px] border border-agent px-3 py-2 text-xs font-semibold text-agent transition-colors hover:bg-agent/10 disabled:opacity-50 sm:min-h-9"
               >
                 {running ? "Investigating…" : "Re-run"}
               </button>
@@ -410,7 +429,7 @@ export default function IncidentDetail({ id }: { id: string }) {
                 type="button"
                 disabled={busy || running}
                 onClick={() => void investigate(false)}
-                className="min-h-9 bg-agent px-3 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+                className="min-h-[40px] bg-agent px-3 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-50 sm:min-h-9"
               >
                 {running ? "Investigating…" : "Investigate with AI"}
               </button>
@@ -418,7 +437,7 @@ export default function IncidentDetail({ id }: { id: string }) {
             <button
               type="button"
               onClick={() => void report()}
-              className="min-h-9 border border-border px-3 py-2 text-xs transition-colors hover:border-accent"
+              className="min-h-[40px] border border-border px-3 py-2 text-xs transition-colors hover:border-accent sm:min-h-9"
             >
               Generate report
             </button>

@@ -2,10 +2,10 @@ import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 import { dashboardAuthMode } from "@/lib/dashboard-auth";
 
-const GET_EXACT = new Set(["v1/events", "v1/incidents", "v1/workspaces", "v1/applications", "v1/auth/check", "v1/health", "v1/ready"]);
+const GET_EXACT = new Set(["v1/events", "v1/events/facets", "v1/incidents", "v1/workspaces", "v1/applications", "v1/auth/check", "v1/health", "v1/ready"]);
 const UUID = "[0-9a-fA-F-]{36}";
 const UNSCOPED_PATHS = new Set(["v1/workspaces", "v1/auth/check", "v1/health", "v1/ready"]);
-const LAB_UNSCOPED = /^v1\/lab\/(catalog|simulate|ablation)$/;
+const LAB_UNSCOPED = /^v1\/lab\/(catalog|simulate|ablation|impact)$/;
 
 function allowed(method: string, path: string) {
   if (method === "GET") {
@@ -22,6 +22,7 @@ function allowed(method: string, path: string) {
     return (
       new RegExp(`^v1/incidents/${UUID}/(investigate|report)$`).test(path) ||
       path === "v1/lab/simulate" ||
+      path === "v1/lab/impact" ||
       new RegExp(`^v1/lab/incidents/${UUID}/replay$`).test(path)
     );
   }

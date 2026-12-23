@@ -1,8 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { Loader2 } from "lucide-react";
 import type { LogRecord } from "@/features/logs";
-import { shortUserId } from "@/features/logs/format";
+import { ipDisplay, shortUserId } from "@/features/logs/format";
+import type { IncidentSummary } from "@/features/incidents/api";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { SeverityBadge } from "@/components/ui/SeverityBadge";
@@ -12,8 +14,11 @@ interface LogsTableProps {
   isLoading: boolean;
   isFetching?: boolean;
   selectedId?: string | null;
+  openBySubject?: Map<string, IncidentSummary>;
   onSelect: (log: LogRecord) => void;
-  matchHint?: string | null;
+  onFilterUser?: (userId: string) => void;
+  onFilterIp?: (ip: string) => void;
+  onFilterEvent?: (eventType: string) => void;
 }
 
 export function LogsTable({
@@ -21,13 +26,16 @@ export function LogsTable({
   isLoading,
   isFetching = false,
   selectedId = null,
+  openBySubject,
   onSelect,
-  matchHint,
+  onFilterUser,
+  onFilterIp,
+  onFilterEvent,
 }: LogsTableProps) {
   if (isLoading) {
     return (
       <div className="pane overflow-hidden">
-        <TableStatusBar matchHint={matchHint} isFetching={isFetching} />
+        <TableStatusBar isFetching={isFetching} />
         <div className="p-4">
           <Skeleton rows={6} />
         </div>
@@ -38,7 +46,7 @@ export function LogsTable({
   if (logs.length === 0) {
     return (
       <div className="pane overflow-hidden">
-        <TableStatusBar matchHint={matchHint} isFetching={isFetching} />
+        <TableStatusBar isFetching={isFetching} />
         <div className="p-4">
           <EmptyState
             title="No logs match the current filters"
@@ -51,17 +59,17 @@ export function LogsTable({
 
   return (
     <div className="pane overflow-hidden">
-      <TableStatusBar matchHint={matchHint} isFetching={isFetching} />
-      <div className={`overflow-x-auto transition-opacity ${isFetching ? "opacity-80" : "opacity-100"}`}>
-        <table className="min-w-[1120px] w-full table-fixed border-collapse text-left">
+      <TableStatusBar isFetching={isFetching} />
+      <div className={`scroll-shadow-x overflow-x-auto transition-opacity ${isFetching ? "opacity-80" : "opacity-100"}`}>
+        <table className="min-w-[1140px] w-full table-fixed border-collapse text-left">
           <colgroup>
             <col className="w-[12.5rem]" />
             <col className="w-[6.5rem]" />
-            <col className="w-[11rem]" />
+            <col className="w-[11.5rem]" />
             <col className="w-[10.5rem]" />
             <col />
-            <col className="w-[10rem]" />
-            <col className="w-[8.5rem]" />
+            <col className="w-[9.5rem]" />
+            <col className="w-[9.5rem]" />
           </colgroup>
           <thead className="border-y border-border bg-[#0f1318]">
             <tr>
@@ -79,6 +87,11 @@ export function LogsTable({
             {logs.map((log) => {
               const shortId = shortUserId(log.userId);
               const isSelected = selectedId === log.id;
+              const formattedIp = ipDisplay(log.ip);
+              const matchedIncident =
+                (log.userId ? openBySubject?.get(log.userId) : undefined) ??
+                (log.ip ? openBySubject?.get(log.ip) : undefined);
+
               return (
                 <tr
                   key={log.id}
@@ -103,8 +116,23 @@ export function LogsTable({
                   <td className="px-3 py-2.5">
                     <SeverityBadge severity={log.level} />
                   </td>
-                  <td className="min-w-0 px-3 py-2.5">
-                    <div className="truncate text-xs font-semibold text-foreground" title={log.userLabel}>
+                  <td
+                    className="min-w-0 px-3 py-2.5"
+                    onClick={
+                      log.userId && onFilterUser
+                        ? (event) => {
+                            event.stopPropagation();
+                            onFilterUser(log.userId!);
+                          }
+                        : undefined
+                    }
+                  >
+                    <div
+                      className={`truncate text-xs font-semibold text-foreground ${
+                        log.userId && onFilterUser ? "cursor-pointer hover:underline" : ""
+                      }`}
+                      title={log.userId && onFilterUser ? `Filter by user ${log.userLabel}` : log.userLabel}
+                    >
                       {log.userLabel}
                     </div>
                     {shortId && shortId !== log.userLabel ? (
@@ -113,17 +141,59 @@ export function LogsTable({
                       </div>
                     ) : null}
                   </td>
-                  <td className="truncate px-3 py-2.5 font-sans text-[11px] font-medium text-accent" title={log.eventType}>
-                    {log.event}
+                  <td
+                    className="truncate px-3 py-2.5 font-sans text-[11px] font-medium text-accent"
+                    title={onFilterEvent ? `Filter by event ${log.eventType}` : log.eventType}
+                    onClick={
+                      onFilterEvent
+                        ? (event) => {
+                            event.stopPropagation();
+                            onFilterEvent(log.eventType);
+                          }
+                        : undefined
+                    }
+                  >
+                    <span className={onFilterEvent ? "cursor-pointer hover:underline" : ""}>
+                      {log.event}
+                    </span>
                   </td>
-                  <td className="truncate px-3 py-2.5 text-xs text-foreground" title={log.sentence}>
-                    {log.sentence}
+                  <td className="min-w-0 px-3 py-2.5 text-xs text-foreground">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="truncate" title={log.sentence}>{log.sentence}</span>
+                      {matchedIncident ? (
+                        <Link
+                          href={`/incidents/${matchedIncident.id}`}
+                          onClick={(event) => event.stopPropagation()}
+                          title={`Subject match: open incident "${matchedIncident.title}" (matched by user ID or IP)`}
+                          className="shrink-0 rounded-sm border border-severity-critical/60 bg-severity-critical/10 px-1.5 py-0.5 font-sans text-[9px] font-bold uppercase tracking-wider text-severity-critical hover:border-severity-critical"
+                        >
+                          Incident
+                        </Link>
+                      ) : null}
+                    </div>
                   </td>
                   <td className="truncate px-3 py-2.5 text-xs text-text-muted" title={log.applicationId}>
                     {log.applicationName}
                   </td>
-                  <td className="truncate px-3 py-2.5 font-mono text-[11px] text-text-muted" title={log.ip ?? ""}>
-                    {log.ip ?? "—"}
+                  <td
+                    className="truncate px-3 py-2.5 font-mono text-[11px] text-text-muted"
+                    title={formattedIp.note ?? (log.ip ? `Filter by IP ${log.ip}` : "")}
+                    onClick={
+                      log.ip && onFilterIp
+                        ? (event) => {
+                            event.stopPropagation();
+                            onFilterIp(log.ip!);
+                          }
+                        : undefined
+                    }
+                  >
+                    <span
+                      className={`${formattedIp.note ? "italic text-text-muted/80" : ""} ${
+                        log.ip && onFilterIp ? "cursor-pointer hover:underline" : ""
+                      }`}
+                    >
+                      {formattedIp.text}
+                    </span>
                   </td>
                 </tr>
               );
@@ -135,21 +205,16 @@ export function LogsTable({
   );
 }
 
-function TableStatusBar({ matchHint, isFetching }: { matchHint?: string | null; isFetching?: boolean }) {
+function TableStatusBar({ isFetching }: { isFetching?: boolean }) {
   return (
     <div className="pane-header flex items-center justify-between gap-3 px-4 py-2">
       <div className="flex min-w-0 items-center gap-3">
-        <span className="font-sans text-[10px] font-bold uppercase tracking-wider text-accent">
+        <span className="shrink-0 whitespace-nowrap font-sans text-[10px] font-bold uppercase tracking-wider text-accent">
           Event Stream
         </span>
         <span className="truncate font-mono text-[10px] text-text-muted">
-          IST · newest first
+          IST · newest first · click user/event/IP to filter
         </span>
-        {matchHint ? (
-          <span className="font-sans text-[10px] font-semibold text-severity-medium">
-            {matchHint}
-          </span>
-        ) : null}
         {isFetching ? (
           <span className="inline-flex items-center gap-1 font-sans text-[10px] text-accent">
             <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />
@@ -157,7 +222,7 @@ function TableStatusBar({ matchHint, isFetching }: { matchHint?: string | null; 
           </span>
         ) : null}
       </div>
-      <span className="shrink-0 font-sans text-[10px] text-text-muted">Click row for details</span>
+      <span className="hidden shrink-0 font-sans text-[10px] text-text-muted sm:inline">Click row for details</span>
     </div>
   );
 }

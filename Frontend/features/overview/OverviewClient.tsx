@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { apiJson, isRetryableError } from "@/lib/api-client";
 import { formatIstHour, formatIstTime, formatIstTimestamp } from "@/lib/time";
 import { fetchApplicationsOnce, type ApplicationInfo } from "@/features/applications/hooks";
+import { useSlowLoadNotice } from "@/hooks/useSlowLoadNotice";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { RefreshButton } from "@/components/ui/RefreshButton";
@@ -292,17 +293,22 @@ export default function OverviewPage() {
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
+      requestIdRef.current += 1;
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [load]);
+
+  const isWaking = useSlowLoadNotice(loading && !data);
 
   if (loading && !data) {
     return (
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs text-text-muted">
-            {statusNotice || "Connecting to Sentinel Axon backend…"}
+            {isWaking
+              ? "Backend is waking up (free tier)…"
+              : statusNotice || "Connecting to Sentinel Axon backend…"}
           </p>
         </div>
         <Skeleton rows={8} />
@@ -387,7 +393,7 @@ export default function OverviewPage() {
           <p className="text-xs text-text-muted">Peak score (latest 5)</p>
           <p className="mt-2 font-mono text-lg font-semibold">{peakScore}/100</p>
         </section>
-        <Link href="/applications" className="pane block p-4 transition-colors hover:border-accent">
+        <Link href="/incidents" className="pane block p-4 transition-colors hover:border-accent">
           <p className="text-xs text-text-muted">Active applications</p>
           <p className="mt-2 font-mono text-lg font-semibold">{activeApps}/{apps.length}</p>
         </Link>

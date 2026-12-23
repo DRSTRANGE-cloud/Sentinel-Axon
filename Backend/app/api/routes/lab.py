@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict
 
 from app.core.config import Settings, get_settings
 from app.core.deps import Analyst, DbSession
-from app.lab.analysis import ablation, compare, run_library, select, serialize
+from app.lab.analysis import ablation, compare, rule_impact, run_library, select, serialize
 from app.lab.catalog import LabOverrides, build_config, describe_rules
 from app.lab.scenarios import SCENARIOS
 from app.lab.simulator import simulate
@@ -22,6 +22,11 @@ class SimulateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     overrides: LabOverrides | None = None
     scenario_ids: list[str] | None = None
+
+
+class ImpactRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    overrides: LabOverrides | None = None
 
 
 class ReplayRequest(BaseModel):
@@ -56,6 +61,12 @@ def simulate_scenarios(body: SimulateRequest, _analyst: Analyst, settings: Annot
 @router.get("/ablation")
 def rule_ablation(_analyst: Analyst, settings: Annotated[Settings, Depends(get_settings)]):
     return {"rows": ablation(settings.incident_min_score)}
+
+
+@router.post("/impact")
+def lab_rule_impact(body: ImpactRequest, _analyst: Analyst, settings: Annotated[Settings, Depends(get_settings)]):
+    config = DEFAULT_CONFIG if (body.overrides is None or body.overrides.is_empty()) else build_config(body.overrides)
+    return {"rows": rule_impact(config, settings.incident_min_score)}
 
 
 @router.post("/incidents/{incident_id}/replay")

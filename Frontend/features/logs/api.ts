@@ -1,4 +1,4 @@
-import type { LogRecord } from "./types";
+import type { EventFacets, LogRecord } from "./types";
 import { formatIstTimestamp } from "@/lib/time";
 import { apiJson } from "@/lib/api-client";
 import { resolveAppName } from "@/features/applications/hooks";
@@ -23,27 +23,50 @@ export interface BackendEvent {
   risk_points?: number | null;
 }
 
-export interface FetchEventsParams {
+export interface FetchEventLogsPageOptions {
   limit?: number;
   offset?: number;
   eventType?: string;
   applicationId?: string;
   userIdentifier?: string;
   ipAddress?: string;
+  since?: string;
+  until?: string;
+  minRisk?: number;
+  maxRisk?: number;
+  q?: string;
+  appNames?: Map<string, string>;
 }
 
-export async function fetchEventLogs(
-  limit = 50,
-  offset = 0,
-  eventType?: string,
-  applicationId?: string,
-  userIdentifier?: string,
-  appNames: Map<string, string> = new Map()
+export async function fetchEventLogsPage(
+  options: FetchEventLogsPageOptions = {}
 ): Promise<{ logs: LogRecord[]; total: number }> {
+  const {
+    limit = 50,
+    offset = 0,
+    eventType,
+    applicationId,
+    userIdentifier,
+    ipAddress,
+    since,
+    until,
+    minRisk,
+    maxRisk,
+    q,
+    appNames = new Map(),
+  } = options;
+
   const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
   if (eventType) query.set("event_type", eventType);
   if (applicationId) query.set("application_id", applicationId);
   if (userIdentifier) query.set("user_identifier", userIdentifier);
+  if (ipAddress) query.set("ip_address", ipAddress);
+  if (since) query.set("since", since);
+  if (until) query.set("until", until);
+  if (minRisk !== undefined) query.set("min_risk", String(minRisk));
+  if (maxRisk !== undefined) query.set("max_risk", String(maxRisk));
+  if (q && q.trim().length >= 2) query.set("q", q.trim());
+
   const data = await apiJson<EventsApiResponse>(`/v1/events?${query}`, {
     headers: { Accept: "application/json" },
   });
@@ -58,6 +81,36 @@ export async function fetchEventLogs(
   return {
     logs: data.events.map((event) => mapEventToLogRecord(event, appNames)),
     total: data.total,
+  };
+}
+
+export function fetchEventLogs(
+  limit = 50,
+  offset = 0,
+  eventType?: string,
+  applicationId?: string,
+  userIdentifier?: string,
+  appNames: Map<string, string> = new Map()
+): Promise<{ logs: LogRecord[]; total: number }> {
+  return fetchEventLogsPage({ limit, offset, eventType, applicationId, userIdentifier, appNames });
+}
+
+export async function fetchEventFacets(options: {
+  applicationId?: string;
+  since?: string;
+  until?: string;
+} = {}): Promise<EventFacets> {
+  const query = new URLSearchParams();
+  if (options.applicationId) query.set("application_id", options.applicationId);
+  if (options.since) query.set("since", options.since);
+  if (options.until) query.set("until", options.until);
+  const data = await apiJson<EventFacets>(`/v1/events/facets${query.size ? `?${query}` : ""}`, {
+    headers: { Accept: "application/json" },
+  });
+  return {
+    users: Array.isArray(data?.users) ? data.users : [],
+    event_types: Array.isArray(data?.event_types) ? data.event_types : [],
+    ips: Array.isArray(data?.ips) ? data.ips : [],
   };
 }
 

@@ -1,4 +1,5 @@
 export type LogLevel = "UNKNOWN" | "DEBUG" | "INFO" | "WARN" | "ERROR" | "CRITICAL";
+export type TimeRangePreset = "1h" | "24h" | "7d" | "all";
 
 export interface LogRecord {
   id: string;
@@ -22,8 +23,33 @@ export interface LogRecord {
 
 export interface LogFilters {
   search: string;
-  level: "ALL" | LogLevel;
+  level: "ALL" | "INFO" | "WARN" | "ERROR" | "CRITICAL";
   application: "ALL" | string;
   event: "ALL" | string;
   user: "ALL" | string;
+  ip: "ALL" | string;
+  timeRange: TimeRangePreset;
+}
+
+export interface UserFacet {
+  user_identifier: string;
+  label: string | null;
+  count: number;
+  last_seen: string;
+}
+
+export interface EventTypeFacet {
+  event_type: string;
+  count: number;
+}
+
+export interface IpFacet {
+  ip_address: string;
+  count: number;
+}
+
+export interface EventFacets {
+  users: UserFacet[];
+  event_types: EventTypeFacet[];
+  ips: IpFacet[];
 }
